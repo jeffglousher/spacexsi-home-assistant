@@ -1,0 +1,31 @@
+{
+  "domain": "spacexsi",
+  "name": "SpaceXSI",
+  "after_dependencies": [
+    "assist_pipeline",
+    "intent"
+  ],
+  "categories": [
+    "ai_voice.ai_models"
+  ],
+  "codeowners": [
+    "@jeffglousher"
+  ],
+  "config_flow": true,
+  "connectivity": [
+    "cloud"
+  ],
+  "dependencies": [
+    "application_credentials",
+    "conversation",
+    "media_source"
+  ],
+  "documentation": "https://github.com/jeffglousher/spacexsi-home-assistant",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/jeffglousher/spacexsi-home-assistant/issues",
+  "requirements": [
+    "openai>=3.26.0,<4"
+  ],
+  "version": "1.0.0"
+}

@@ -1,0 +1,262 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "Account is already configured",
+      "invalid_auth": "Invalid authentication",
+      "not_entitled": "The signed-in account cannot access the SpaceXSI subscription API. Confirm that the account has an eligible subscription.",
+      "reauth_successful": "Re-authentication was successful",
+      "wrong_account": "The signed-in account does not match this SpaceXSI integration."
+    },
+    "progress": {
+      "wait_for_device": "To sign in, open the [Grok sign-in page]({verification_uri}). If the code is not filled in automatically, enter:\n\n```\n{user_code}\n```\n\nHome Assistant will continue automatically after you finish signing in."
+    },
+    "step": {
+      "conversation": {
+        "data": {
+          "code_interpreter": "Code interpreter",
+          "llm_hass_api": "AI tools",
+          "model": "Model",
+          "prompt": "Instructions",
+          "web_search": "Web search",
+          "x_search": "X search"
+        },
+        "data_description": {
+          "code_interpreter": "Allow Grok to run Python code in an isolated environment.",
+          "llm_hass_api": "Device control only accesses entities exposed to Assist. The Home Assistant tool set can access everything and is available only to administrators.",
+          "model": "The Grok model used by this conversation agent.",
+          "prompt": "Instructions for how the agent should respond. This can be a template.",
+          "web_search": "Allow Grok to search the web and browse pages.",
+          "x_search": "Allow Grok to search public posts and profiles on X."
+        }
+      },
+      "device_connection_error": {
+        "description": "SpaceXSI could not be reached. Select Submit to try again."
+      },
+      "device_denied": {
+        "description": "Sign-in was denied. Select Submit to try again."
+      },
+      "device_timeout": {
+        "description": "The sign-in code expired. Select Submit to try again."
+      },
+      "device_validation_error": {
+        "description": "The signed-in account could not be validated. Select Submit to try again."
+      },
+      "reauth_confirm": {
+        "description": "The SpaceXSI sign-in is no longer valid. Select Submit to sign in again."
+      },
+      "no_models_available": {
+        "description": "No Grok models are available for the signed-in account. Select Submit to try again."
+      }
+    }
+  },
+  "config_subentries": {
+    "ai_task_data": {
+      "abort": {
+        "entry_not_loaded": "Cannot add an AI task while the configuration is disabled.",
+        "reconfigure_successful": "Reconfiguration was successful"
+      },
+      "entry_type": "AI task",
+      "initiate_flow": {
+        "reconfigure": "Reconfigure AI task",
+        "user": "Add AI task"
+      },
+      "step": {
+        "init": {
+          "data": {
+            "model": "Model",
+            "name": "Name"
+          },
+          "data_description": {
+            "model": "The Grok model used for data generation."
+          }
+        }
+      }
+    },
+    "conversation": {
+      "abort": {
+        "entry_not_loaded": "Cannot add a conversation agent while the configuration is disabled.",
+        "reconfigure_successful": "Reconfiguration was successful"
+      },
+      "entry_type": "Conversation agent",
+      "initiate_flow": {
+        "reconfigure": "Reconfigure conversation agent",
+        "user": "Add conversation agent"
+      },
+      "step": {
+        "init": {
+          "data": {
+            "code_interpreter": "Code interpreter",
+            "llm_hass_api": "AI tools",
+            "model": "Model",
+            "name": "Name",
+            "prompt": "Instructions",
+            "web_search": "Web search",
+            "x_search": "X search"
+          },
+          "data_description": {
+            "code_interpreter": "Allow Grok to run Python code in an isolated environment.",
+            "llm_hass_api": "Device control only accesses entities exposed to Assist. The Home Assistant tool set can access everything and is available only to administrators.",
+            "model": "The Grok model used by this conversation agent.",
+            "prompt": "Instructions for how the agent should respond. This can be a template.",
+            "web_search": "Allow Grok to search the web and browse pages.",
+            "x_search": "Allow Grok to search public posts and profiles on X."
+          }
+        }
+      }
+    },
+    "stt": {
+      "abort": {
+        "entry_not_loaded": "Cannot add a speech-to-text service while the configuration is disabled.",
+        "reconfigure_successful": "Reconfiguration was successful"
+      },
+      "entry_type": "Speech-to-text",
+      "initiate_flow": {
+        "reconfigure": "Reconfigure speech-to-text service",
+        "user": "Add speech-to-text service"
+      },
+      "step": {
+        "init": {
+          "data": {
+            "name": "Name"
+          }
+        }
+      }
+    },
+    "tts": {
+      "abort": {
+        "entry_not_loaded": "Cannot add a text-to-speech service while the configuration is disabled.",
+        "reconfigure_successful": "Reconfiguration was successful"
+      },
+      "entry_type": "Text-to-speech",
+      "initiate_flow": {
+        "reconfigure": "Reconfigure text-to-speech service",
+        "user": "Add text-to-speech service"
+      },
+      "step": {
+        "init": {
+          "data": {
+            "name": "Name",
+            "tts_speed": "Speed"
+          },
+          "data_description": {
+            "tts_speed": "Speed of generated speech."
+          }
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "api_error": {
+      "message": "SpaceXSI returned an error while generating a response."
+    },
+    "attachment_empty": {
+      "message": "The attachment {filename} is empty."
+    },
+    "attachment_too_large": {
+      "message": "The selected attachments exceed the 20 MiB limit at {filename}."
+    },
+    "attachment_unavailable": {
+      "message": "The attachment {filename} could not be read."
+    },
+    "invalid_auth": {
+      "message": "SpaceXSI rejected the current sign-in. Reauthenticate the integration to sign in again."
+    },
+    "invalid_media_reference": {
+      "message": "The selected media could not be resolved."
+    },
+    "invalid_response": {
+      "message": "SpaceXSI returned an invalid response."
+    },
+    "invalid_structured_response": {
+      "message": "SpaceXSI returned invalid structured data."
+    },
+    "media_not_local": {
+      "message": "Only media stored locally by Home Assistant is supported."
+    },
+    "media_too_large": {
+      "message": "The media exceeds the {max_mb} MiB limit."
+    },
+    "no_media_directory": {
+      "message": "Home Assistant does not have a local media directory configured."
+    },
+    "model_unavailable": {
+      "message": "The selected Grok model {model} is no longer available to your account. Reconfigure the affected conversation agent to select an available model."
+    },
+    "no_models_available": {
+      "message": "No Grok models are available for the signed-in account."
+    },
+    "not_entitled": {
+      "message": "The signed-in account cannot access the SpaceXSI subscription API. Confirm that the account has an eligible subscription."
+    },
+    "too_many_image_attachments": {
+      "message": "Image editing supports up to five source images."
+    },
+    "tool_iteration_limit": {
+      "message": "The SpaceXSI conversation exceeded the tool-call limit."
+    },
+    "unsupported_attachment": {
+      "message": "The attachment {filename} is not a JPEG image, PNG image, or PDF."
+    },
+    "unsupported_image_attachment": {
+      "message": "Image editing supports only JPEG and PNG source images."
+    },
+    "unsupported_media": {
+      "message": "The selected media type is not supported."
+    },
+    "unsupported_video": {
+      "message": "SpaceXSI returned a file that is not a supported MP4 video."
+    },
+    "video_download_failed": {
+      "message": "The generated video could not be saved to Home Assistant media."
+    },
+    "video_moderated": {
+      "message": "SpaceXSI did not return a video that passed its moderation controls."
+    }
+  },
+  "services": {
+    "generate_video": {
+      "description": "Generates a billable video with Grok Imagine and saves it in authenticated local media.",
+      "fields": {
+        "aspect_ratio": {
+          "description": "The output frame shape. If omitted for image-to-video, the source image ratio is used.",
+          "name": "Aspect ratio"
+        },
+        "config_entry": {
+          "description": "The SpaceXSI account to use.",
+          "name": "Account"
+        },
+        "duration": {
+          "description": "The requested video length from 1 to 15 seconds.",
+          "name": "Duration"
+        },
+        "image": {
+          "description": "An optional local image to animate.",
+          "name": "Source image"
+        },
+        "model": {
+          "description": "The Grok Imagine video model.",
+          "name": "Model"
+        },
+        "prompt": {
+          "description": "A description of the video to generate.",
+          "name": "Prompt"
+        },
+        "resolution": {
+          "description": "The requested output resolution.",
+          "name": "Resolution"
+        }
+      },
+      "name": "Generate video"
+    },
+    "publish_media": {
+      "description": "Creates a time-limited signed URL for media stored locally by Home Assistant.",
+      "fields": {
+        "media": {
+          "description": "The local image or video to make temporarily accessible.",
+          "name": "Media"
+        }
+      },
+      "name": "Publish media"
+    }
+  }
+}
