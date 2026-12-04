@@ -2250,8 +2250,11 @@ async def test_completion_accepts_valid_wire_response(
 
 
 @pytest.mark.parametrize("status", [307, 308])
-@pytest.mark.parametrize("operation", ["device", "token", "userinfo"])
-async def test_auth_redirect_target_receives_no_requests(
+@pytest.mark.parametrize(
+    "operation",
+    ["device", "token", "userinfo", "image", "video", "transcription", "speech"],
+)
+async def test_fixed_endpoint_redirect_is_rejected(
     status: int,
     operation: str,
 ) -> None:
@@ -2282,6 +2285,10 @@ async def test_auth_redirect_target_receives_no_requests(
                 "device": "DEVICE_CODE_URL",
                 "token": "TOKEN_URL",
                 "userinfo": "USERINFO_URL",
+                "image": "IMAGES_URL",
+                "video": "VIDEO_GENERATIONS_URL",
+                "transcription": "STT_URL",
+                "speech": "TTS_URL",
             }[operation]
             client = SpaceXAISubscriptionClient(session, MagicMock())
             with patch(f"_client.client.{constant}", url):
@@ -2289,8 +2296,30 @@ async def test_auth_redirect_target_receives_no_requests(
                     call = client.async_request_device_authorization()
                 elif operation == "token":
                     call = client.async_poll_device_token(_authorization())
-                else:
+                elif operation == "userinfo":
                     call = client.async_get_account("loopback-fake-token")
+                elif operation == "image":
+                    call = client.async_generate_image(
+                        "loopback-fake-token", model="fixture", prompt="Fixture"
+                    )
+                elif operation == "video":
+                    call = client.async_generate_video(
+                        "loopback-fake-token", model="fixture", prompt="Fixture"
+                    )
+                elif operation == "transcription":
+                    call = client.async_transcribe(
+                        "loopback-fake-token",
+                        audio=b"fixture audio",
+                        filename="fixture.wav",
+                        media_type="audio/wav",
+                    )
+                else:
+                    call = client.async_synthesize_speech(
+                        "loopback-fake-token",
+                        text="Fixture",
+                        voice_id="fixture",
+                        language="en",
+                    )
                 with pytest.raises(SpaceXAISubscriptionError):
                     await call
             assert origins == ["GET" if operation == "userinfo" else "POST"]

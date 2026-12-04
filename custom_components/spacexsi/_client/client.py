@@ -391,6 +391,7 @@ class SpaceXAISubscriptionClient:
                 headers={"Authorization": f"Bearer {access_token}"},
                 json=body,
                 timeout=ClientTimeout(total=IMAGE_TIMEOUT),
+                allow_redirects=False,
             ) as response:
                 payload = await _async_json(response)
                 _raise_for_status(response.status, payload)
@@ -461,6 +462,7 @@ class SpaceXAISubscriptionClient:
             kwargs: dict[str, Any] = {
                 "headers": {"Authorization": f"Bearer {access_token}"},
                 "timeout": ClientTimeout(total=VIDEO_REQUEST_TIMEOUT),
+                "allow_redirects": False,
             }
             if body is not None:
                 kwargs["json"] = body
@@ -505,6 +507,7 @@ class SpaceXAISubscriptionClient:
                 headers={"Authorization": f"Bearer {access_token}"},
                 data=form,
                 timeout=ClientTimeout(total=SPEECH_TIMEOUT),
+                allow_redirects=False,
             ) as response:
                 payload = await _async_json(response)
                 _raise_for_status(response.status, payload)
@@ -556,8 +559,9 @@ class SpaceXAISubscriptionClient:
                     "output_format": {"codec": codec},
                 },
                 timeout=ClientTimeout(total=SPEECH_TIMEOUT),
+                allow_redirects=False,
             ) as response:
-                if response.status >= HTTPStatus.BAD_REQUEST:
+                if response.status >= HTTPStatus.MULTIPLE_CHOICES:
                     _raise_for_status(response.status, await _async_json(response))
                 audio = await _async_read_speech(response)
         except SpaceXAISubscriptionError:

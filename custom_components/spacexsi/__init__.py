@@ -32,7 +32,7 @@ from ._client import (
 )
 from ._client.const import GROK_CLI_OAUTH_CLIENT_ID
 from .const import AUTH_IMPLEMENTATION, DOMAIN
-from .models import SpaceXSIConfigEntry, SpaceXSIData
+from .models import SpaceXSIConfigEntry, SpaceXSIData, response_models
 from .services import async_setup_services
 
 PLATFORMS = (Platform.AI_TASK, Platform.CONVERSATION, Platform.STT, Platform.TTS)
@@ -71,11 +71,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: SpaceXSIConfigEntry) -> 
     try:
         await oauth_session.async_ensure_token_valid()
         client = create_client(hass)
-        if not (
-            models := await client.async_list_models(
-                oauth_session.token["access_token"]
-            )
-        ):
+        models = response_models(
+            await client.async_list_models(oauth_session.token["access_token"])
+        )
+        if not models:
             raise ConfigEntryNotReady(
                 translation_domain=DOMAIN,
                 translation_key="no_models_available",

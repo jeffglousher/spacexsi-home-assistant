@@ -63,10 +63,12 @@
       "step": {
         "init": {
           "data": {
+            "image_model": "Image model",
             "model": "Model",
             "name": "Name"
           },
           "data_description": {
+            "image_model": "The Grok Imagine model used to generate and edit images.",
             "model": "The Grok model used for data generation."
           }
         }

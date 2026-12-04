@@ -23,7 +23,7 @@ from ._client import (
     ResponseFormat,
     SpaceXAISubscriptionError,
 )
-from .const import DOMAIN, LOGGER, RECOMMENDED_IMAGE_MODEL
+from .const import CONF_IMAGE_MODEL, DOMAIN, LOGGER, RECOMMENDED_IMAGE_MODEL
 from .conversation import _async_convert_content, _prepare_attachments
 from .entity import async_access_token, configured_model
 from .models import SpaceXSIConfigEntry
@@ -176,19 +176,20 @@ class SpaceXSIAITaskEntity(ai_task.AITaskEntity):
     ) -> ai_task.GenImageTaskResult:
         """Generate or edit an image."""
         attachments = await self._async_prepare_image_attachments(task)
+        model = self.subentry.data.get(CONF_IMAGE_MODEL, RECOMMENDED_IMAGE_MODEL)
         access_token = await async_access_token(self.hass, self.entry)
         try:
             if attachments:
                 image = await self.entry.runtime_data.client.async_edit_image(
                     access_token,
-                    model=RECOMMENDED_IMAGE_MODEL,
+                    model=model,
                     prompt=task.instructions,
                     images=attachments,
                 )
             else:
                 image = await self.entry.runtime_data.client.async_generate_image(
                     access_token,
-                    model=RECOMMENDED_IMAGE_MODEL,
+                    model=model,
                     prompt=task.instructions,
                 )
         except AuthenticationError as err:

@@ -43,6 +43,7 @@ from ._client import (
 from .const import (
     AUTH_IMPLEMENTATION,
     CONF_CODE_INTERPRETER,
+    CONF_IMAGE_MODEL,
     CONF_TTS_SPEED,
     CONF_WEB_SEARCH,
     CONF_X_SEARCH,
@@ -52,9 +53,10 @@ from .const import (
     DEFAULT_TTS_NAME,
     DOMAIN,
     RECOMMENDED_CONVERSATION_OPTIONS,
+    RECOMMENDED_IMAGE_MODEL,
     RECOMMENDED_TTS_SPEED,
 )
-from .models import SpaceXSIConfigEntry
+from .models import SpaceXSIConfigEntry, response_models
 
 PROVIDER_TOOL_OPTIONS = (CONF_WEB_SEARCH, CONF_X_SEARCH, CONF_CODE_INTERPRETER)
 
@@ -70,7 +72,7 @@ def _clean_conversation_options(options: dict[str, Any]) -> dict[str, Any]:
 
 
 def _conversation_schema(
-    models: list[str] | tuple[str, ...],
+    models: tuple[str, ...],
     hass_apis: list[SelectOptionDict],
 ) -> vol.Schema:
     """Return the conversation configuration schema."""
@@ -120,7 +122,7 @@ class SpaceXSIConfigFlow(ConfigFlow, domain=DOMAIN):
         self._login_task: asyncio.Task[OAuthToken] | None = None
         self._token: dict[str, Any] | None = None
         self._account_name = "SpaceXSI"
-        self._models: list[str] = []
+        self._models: tuple[str, ...] = ()
 
     async def async_step_reauth(
         self, entry_data: Mapping[str, Any]
@@ -216,9 +218,13 @@ class SpaceXSIConfigFlow(ConfigFlow, domain=DOMAIN):
             return await self.async_step_device_validation_error()
 
         if self.source == SOURCE_REAUTH:
-            return self.async_update_reload_and_abort(
-                self._get_reauth_entry(), data_updates={"token": self._token}
+            entry = self._get_reauth_entry()
+            result = self.async_update_and_abort(
+                entry, data_updates={"token": self._token}
             )
+            # Token changes alone do not trigger the subentry update listener.
+            self.hass.config_entries.async_schedule_reload(entry.entry_id)
+            return result
         if not self._models:
             return await self.async_step_no_models_available()
         return await self.async_step_conversation()
@@ -337,7 +343,9 @@ class SpaceXSIConfigFlow(ConfigFlow, domain=DOMAIN):
             return
         self._abort_if_unique_id_configured()
         self._account_name = account.name or account.email or "SpaceXSI"
-        self._models = list(await self._client.async_list_models(access_token))
+        self._models = response_models(
+            await self._client.async_list_models(access_token)
+        )
 
 
 class SpaceXSIEntitySubentryFlow(ConfigSubentryFlow):
@@ -412,7 +420,10 @@ class SpaceXSIEntitySubentryFlow(ConfigSubentryFlow):
                             mode=SelectSelectorMode.DROPDOWN,
                             sort=True,
                         )
-                    )
+                    ),
+                    vol.Optional(
+                        CONF_IMAGE_MODEL, default=RECOMMENDED_IMAGE_MODEL
+                    ): vol.All(str, vol.Strip, vol.Length(min=1)),
                 }
             )
             default_name = DEFAULT_AI_TASK_NAME

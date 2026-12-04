@@ -1,6 +1,6 @@
 """Conversation support for SpaceXSI."""
 
-from collections.abc import AsyncGenerator, Callable, Iterable
+from collections.abc import AsyncGenerator, Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Any, Literal, override
 
@@ -61,6 +61,8 @@ def _format_tool(
 
 def _convert_content(
     chat_content: Iterable[conversation.Content],
+    attached_turn: tuple[conversation.UserContent, tuple[Attachment, ...]]
+    | None = None,
 ) -> list[InputItem]:
     """Convert Home Assistant chat content to client input."""
     messages: list[InputItem] = []
@@ -75,9 +77,9 @@ def _convert_content(
                 )
             )
             continue
-        if content.content or (
-            isinstance(content, conversation.UserContent) and content.attachments
-        ):
+        if attached_turn is not None and content is attached_turn[0]:
+            messages.append(Message("user", content.content, attached_turn[1]))
+        elif content.content:
             role: Literal["user", "assistant", "system", "developer"] = content.role
             if role == "system":
                 role = "developer"
@@ -94,27 +96,35 @@ def _convert_content(
     return messages
 
 
-async def _async_convert_content(
-    hass: HomeAssistant, chat_content: Iterable[conversation.Content]
-) -> list[InputItem]:
-    """Convert chat content and load attachments from the latest user message."""
-    contents = list(chat_content)
-    messages = _convert_content(contents)
-    if not contents:
-        return messages
-
-    last_content = contents[-1]
-    if not isinstance(last_content, conversation.UserContent) or not (
-        attachments := last_content.attachments
-    ):
-        return messages
+async def _async_prepare_attached_turn(
+    hass: HomeAssistant, chat_content: Sequence[conversation.Content]
+) -> tuple[conversation.UserContent, tuple[Attachment, ...]] | None:
+    """Load attachments for the current user turn once."""
+    latest_user = next(
+        (
+            item
+            for item in reversed(chat_content)
+            if isinstance(item, conversation.UserContent)
+        ),
+        None,
+    )
+    if latest_user is None or not (attachments := latest_user.attachments):
+        return None
 
     prepared = await hass.async_add_executor_job(
         _prepare_attachments,
         [(item.path, item.mime_type) for item in attachments],
     )
-    messages[-1] = Message("user", last_content.content or "", prepared)
-    return messages
+    return latest_user, prepared
+
+
+async def _async_convert_content(
+    hass: HomeAssistant, chat_content: Sequence[conversation.Content]
+) -> list[InputItem]:
+    """Convert the chat log for a single provider request."""
+    return _convert_content(
+        chat_content, await _async_prepare_attached_turn(hass, chat_content)
+    )
 
 
 def _prepare_attachments(files: list[tuple[Path, str]]) -> tuple[Attachment, ...]:
@@ -260,6 +270,7 @@ class SpaceXSIConversationEntity(
     async def _async_handle_chat_log(self, chat_log: conversation.ChatLog) -> None:
         """Send the chat log to SpaceXSI and execute Home Assistant tools."""
         model = configured_model(self.entry, self.subentry)
+        attached_turn = await _async_prepare_attached_turn(self.hass, chat_log.content)
         tools: list[ResponseTool] = []
         if chat_log.llm_api:
             tools = [
@@ -278,9 +289,7 @@ class SpaceXSIConversationEntity(
                 response = await self.entry.runtime_data.client.async_create_response(
                     await async_access_token(self.hass, self.entry),
                     model=model,
-                    input_data=await _async_convert_content(
-                        self.hass, chat_log.content
-                    ),
+                    input_data=_convert_content(chat_log.content, attached_turn),
                     tools=tools,
                 )
             except AuthenticationError as err:

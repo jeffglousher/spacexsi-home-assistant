@@ -6,7 +6,8 @@
     "intent"
   ],
   "categories": [
-    "ai_voice.ai_models"
+    "ai_voice.ai_models",
+    "ai_voice.speech"
   ],
   "codeowners": [
     "@jeffglousher"

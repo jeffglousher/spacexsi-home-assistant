@@ -18,3 +18,12 @@ class SpaceXSIData:
 
 
 type SpaceXSIConfigEntry = ConfigEntry[SpaceXSIData]
+
+
+def response_models(models: tuple[str, ...]) -> tuple[str, ...]:
+    """Exclude known media-only families from the Responses API model list."""
+    return tuple(
+        model
+        for model in models
+        if not model.startswith(("grok-imagine-", "grok-voice-"))
+    )
