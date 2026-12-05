@@ -1,7 +1,7 @@
 """Conversation support for SpaceXSI."""
 
 from collections.abc import AsyncGenerator, Callable, Iterable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import aclosing, contextmanager
 from dataclasses import dataclass, field
 from hashlib import sha256
 from pathlib import Path
@@ -33,6 +33,7 @@ from ._client import (
     ResponseItem,
     ResponseTool,
     SpaceXAISubscriptionError,
+    StreamingUnavailableError,
     Tool,
     ToolCall,
     ToolResult,
@@ -305,6 +306,57 @@ async def _transform_response(
     }
 
 
+async def _add_streamed_response(
+    chat_log: conversation.ChatLog,
+    agent_id: str,
+    history: _ReplayHistory,
+    stream: AsyncGenerator[str | Completion],
+) -> Completion:
+    """Relay text deltas and publish tools only after a complete response."""
+    completion: Completion | None = None
+
+    async def deltas() -> AsyncGenerator[conversation.AssistantContentDeltaDict]:
+        nonlocal completion
+        text_chunks: list[str] = []
+        async for part in stream:
+            if isinstance(part, str):
+                if not text_chunks:
+                    yield {"role": "assistant"}
+                text_chunks.append(part)
+                yield {"content": part}
+                continue
+
+            completion = part
+            if not text_chunks:
+                async for delta in _transform_response(part, history):
+                    yield delta
+                return
+            prefix = "".join(text_chunks)
+            if not part.text.startswith(prefix):
+                raise InvalidResponseError
+            if remainder := part.text[len(prefix) :]:
+                yield {"content": remainder}
+            yield {
+                "tool_calls": [_tool_input(call) for call in part.tool_calls] or None,
+                "native": history.save_response(part.output),
+            }
+            return
+
+        raise InvalidResponseError
+
+    async with (
+        aclosing(stream),
+        aclosing(
+            chat_log.async_add_delta_content_stream(agent_id, deltas())
+        ) as updates,
+    ):
+        async for _content in updates:
+            pass
+    if completion is None:
+        raise InvalidResponseError
+    return completion
+
+
 async def _async_handle_chat_log(
     entry: SpaceXSIConfigEntry,
     subentry: ConfigSubentry,
@@ -313,6 +365,7 @@ async def _async_handle_chat_log(
     *,
     response_format: ResponseFormat | None = None,
     builtin_tools: Sequence[BuiltinTool] = (),
+    stream_reply: bool = False,
 ) -> Completion:
     """Run a Responses turn and execute tools through Home Assistant."""
     hass = chat_log.hass
@@ -332,16 +385,41 @@ async def _async_handle_chat_log(
             ]
         tools.extend(builtin_tools)
 
+        client = entry.runtime_data.client
         for _iteration in range(MAX_TOOL_ITERATIONS):
             try:
-                response = await entry.runtime_data.client.async_create_response(
-                    await async_access_token(hass, entry),
-                    model=model,
-                    input_data=_convert_content(chat_log.content, history),
-                    tools=tools,
-                    response_format=response_format,
-                    prompt_cache_key=cache_key,
-                )
+                access_token = await async_access_token(hass, entry)
+                input_data = _convert_content(chat_log.content, history)
+                response = None
+                if stream_reply:
+                    try:
+                        response = await _add_streamed_response(
+                            chat_log,
+                            agent_id,
+                            history,
+                            client.async_stream_response(
+                                access_token,
+                                model=model,
+                                input_data=input_data,
+                                tools=tools,
+                                prompt_cache_key=cache_key,
+                            ),
+                        )
+                    except StreamingUnavailableError:
+                        stream_reply = False
+                if response is None:
+                    response = await client.async_create_response(
+                        access_token,
+                        model=model,
+                        input_data=input_data,
+                        tools=tools,
+                        response_format=response_format,
+                        prompt_cache_key=cache_key,
+                    )
+                    async for _content in chat_log.async_add_delta_content_stream(
+                        agent_id, _transform_response(response, history)
+                    ):
+                        pass
             except AuthenticationError as err:
                 entry.async_start_reauth(hass)
                 raise HomeAssistantError(
@@ -367,10 +445,6 @@ async def _async_handle_chat_log(
                     translation_key="api_error",
                 ) from err
 
-            async for _content in chat_log.async_add_delta_content_stream(
-                agent_id, _transform_response(response, history)
-            ):
-                pass
             _limit_replay_storage(hass)
             if not chat_log.unresponded_tool_results:
                 return response
@@ -413,6 +487,7 @@ class SpaceXSIConversationEntity(
 
     _attr_has_entity_name = True
     _attr_name = None
+    _attr_supports_streaming = True
 
     def __init__(self, entry: SpaceXSIConfigEntry, subentry: ConfigSubentry) -> None:
         """Initialize the conversation agent."""
@@ -469,5 +544,6 @@ class SpaceXSIConversationEntity(
             chat_log,
             self.entity_id,
             builtin_tools=builtin_tools,
+            stream_reply=chat_log.delta_listener is not None,
         )
         return conversation.async_get_result_from_chat_log(user_input, chat_log)

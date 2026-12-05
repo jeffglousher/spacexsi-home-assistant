@@ -11,6 +11,7 @@ from .errors import (
     RateLimitError,
     RequestTimeoutError,
     SpaceXAISubscriptionError,
+    StreamingUnavailableError,
 )
 from .models import (
     Account,
@@ -55,6 +56,7 @@ __all__ = [
     "ResponseTool",
     "SpaceXAISubscriptionClient",
     "SpaceXAISubscriptionError",
+    "StreamingUnavailableError",
     "Tool",
     "ToolCall",
     "ToolResult",

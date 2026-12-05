@@ -5,7 +5,8 @@ import base64
 import binascii
 import json
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncGenerator, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from http import HTTPStatus
 from logging import getLogger
 from time import monotonic
@@ -15,10 +16,10 @@ from urllib.parse import urlsplit
 import openai
 from aiohttp import ClientError, ClientResponse, ClientSession, ClientTimeout, FormData
 from httpx2 import AsyncClient as HttpxClient
-from openai.resources.responses import AsyncResponses
 from openai.types.responses import (
     EasyInputMessageParam,
     FunctionToolParam,
+    Response,
     ResponseFormatTextJSONSchemaConfigParam,
     ResponseFunctionToolCall,
     ResponseFunctionToolCallParam,
@@ -29,6 +30,7 @@ from openai.types.responses import (
     ResponseTextConfigParam,
     ToolParam,
 )
+from openai.types.responses.response_create_params import ResponseCreateParamsBase
 from openai.types.responses.response_input_param import (
     FunctionCallOutput,
     ResponseInputItemParam,
@@ -78,6 +80,7 @@ from .errors import (
     RateLimitError,
     RequestTimeoutError,
     SpaceXAISubscriptionError,
+    StreamingUnavailableError,
 )
 from .models import (
     Account,
@@ -294,65 +297,63 @@ class SpaceXAISubscriptionClient:
         prompt_cache_key: str | None = None,
     ) -> Completion:
         """Create a non-streaming Grok response."""
-        try:
-            responses: AsyncResponses = self._sdk(access_token).responses
-            response = await responses.create(
-                model=model,
-                input=_format_input(input_data),
-                tools=[_format_tool(tool) for tool in tools],
-                parallel_tool_calls=False,
-                store=False,
-                include=["reasoning.encrypted_content"],
-                prompt_cache_key=prompt_cache_key or openai.omit,
-                text=_format_response_text(response_format),
+        with _response_errors():
+            response = await self._sdk(access_token).responses.create(
+                **_response_request(
+                    model, input_data, tools, response_format, prompt_cache_key
+                ),
                 extra_headers={"x-grok-model-override": model},
                 timeout=RESPONSE_TIMEOUT,
             )
-        except openai.AuthenticationError as err:
-            raise AuthenticationError from err
-        except openai.PermissionDeniedError as err:
-            raise PermissionDeniedError from err
-        except openai.APITimeoutError as err:
-            raise RequestTimeoutError from err
-        except openai.APIConnectionError as err:
-            raise ConnectionFailureError from err
-        except openai.RateLimitError as err:
-            raise RateLimitError from err
-        except openai.APIStatusError as err:
-            _LOGGER.warning(
-                "Grok Responses request failed with HTTP %s", err.status_code
+        return _parse_completion(response, tools)
+
+    async def async_stream_response(
+        self,
+        access_token: str,
+        *,
+        model: str,
+        input_data: Sequence[InputItem],
+        tools: Sequence[ResponseTool],
+        prompt_cache_key: str | None = None,
+    ) -> AsyncGenerator[str | Completion]:
+        """Yield answer text and the validated, complete provider output."""
+        with _response_errors(streaming_request=True):
+            stream = await self._sdk(access_token).responses.create(
+                **_response_request(model, input_data, tools, None, prompt_cache_key),
+                stream=True,
+                extra_headers={"x-grok-model-override": model},
+                timeout=RESPONSE_TIMEOUT,
             )
-            raise SpaceXAISubscriptionError from err
-        except openai.OpenAIError as err:
-            raise SpaceXAISubscriptionError from err
-        try:
-            if isinstance(response.status, str) and response.status != "completed":
-                raise InvalidResponseError
-            tool_calls = tuple(
-                _parse_tool_call(item)
-                for item in response.output
-                if isinstance(item, ResponseFunctionToolCall)
-            )
-            text = response.output_text
-        except (AttributeError, TypeError) as err:
-            raise InvalidResponseError from err
-        offered_tools = {tool.name for tool in tools if isinstance(tool, Tool)}
-        if (
-            not isinstance(response.output, list)
-            or not isinstance(text, str)
-            or (not text and not tool_calls)
-            or any(tool_call.name not in offered_tools for tool_call in tool_calls)
-            or len({tool_call.id for tool_call in tool_calls}) != len(tool_calls)
-        ):
-            raise InvalidResponseError
-        try:
-            output = tuple(
-                ResponseItem(item.model_dump(mode="json", exclude_unset=True))
-                for item in response.output
-            )
-        except (AttributeError, TypeError, ValueError) as err:
-            raise InvalidResponseError from err
-        return Completion(text, tool_calls, output)
+        async with stream:
+            with _response_errors():
+                async for event in stream:
+                    kind = getattr(event, "type", None)
+                    if not isinstance(kind, str):
+                        raise InvalidResponseError
+                    if kind == "response.output_text.delta":
+                        delta = getattr(event, "delta", None)
+                        if not isinstance(delta, str):
+                            raise InvalidResponseError
+                        if delta:
+                            yield delta
+                    elif kind == "response.completed":
+                        response = getattr(event, "response", None)
+                        if (
+                            not isinstance(response, Response)
+                            or response.status != "completed"
+                        ):
+                            raise InvalidResponseError
+                        completion = _parse_completion(response, tools)
+                        break
+                    elif kind in {
+                        "error",
+                        "response.failed",
+                        "response.incomplete",
+                    }:
+                        raise InvalidResponseError
+                else:
+                    raise InvalidResponseError
+        yield completion
 
     async def async_generate_image(
         self,
@@ -610,6 +611,94 @@ class SpaceXAISubscriptionClient:
         )
 
 
+def _response_request(
+    model: str,
+    input_data: Sequence[InputItem],
+    tools: Sequence[ResponseTool],
+    response_format: ResponseFormat | None,
+    prompt_cache_key: str | None,
+) -> ResponseCreateParamsBase:
+    """Build the shared Responses payload."""
+    request = ResponseCreateParamsBase(
+        model=model,
+        input=_format_input(input_data),
+        tools=[_format_tool(tool) for tool in tools],
+        parallel_tool_calls=False,
+        store=False,
+        include=["reasoning.encrypted_content"],
+    )
+    if prompt_cache_key:
+        request["prompt_cache_key"] = prompt_cache_key
+    if response_format is not None:
+        request["text"] = _format_response_text(response_format)
+    return request
+
+
+@contextmanager
+def _response_errors(*, streaming_request: bool = False) -> Iterator[None]:
+    """Map provider errors and identify explicit rejection before streaming."""
+    try:
+        yield
+    except json.JSONDecodeError as err:
+        raise InvalidResponseError from err
+    except openai.AuthenticationError as err:
+        raise AuthenticationError from err
+    except openai.PermissionDeniedError as err:
+        raise PermissionDeniedError from err
+    except openai.APITimeoutError as err:
+        raise RequestTimeoutError from err
+    except openai.APIConnectionError as err:
+        raise ConnectionFailureError from err
+    except openai.RateLimitError as err:
+        raise RateLimitError from err
+    except openai.APIStatusError as err:
+        if streaming_request and (
+            err.status_code == HTTPStatus.NOT_IMPLEMENTED
+            or (
+                err.status_code
+                in (HTTPStatus.BAD_REQUEST, HTTPStatus.UNPROCESSABLE_ENTITY)
+                and err.param == "stream"
+            )
+        ):
+            raise StreamingUnavailableError from err
+        _LOGGER.warning("Grok Responses request failed with HTTP %s", err.status_code)
+        raise SpaceXAISubscriptionError from err
+    except openai.OpenAIError as err:
+        raise SpaceXAISubscriptionError from err
+
+
+def _parse_completion(response: Response, tools: Sequence[ResponseTool]) -> Completion:
+    """Validate the final tool calls and preserve every provider output item."""
+    try:
+        if response.status not in (None, "completed"):
+            raise InvalidResponseError
+        tool_calls = tuple(
+            _parse_tool_call(item)
+            for item in response.output
+            if isinstance(item, ResponseFunctionToolCall)
+        )
+        text = response.output_text
+    except (AttributeError, TypeError) as err:
+        raise InvalidResponseError from err
+    offered_tools = {tool.name for tool in tools if isinstance(tool, Tool)}
+    if (
+        not isinstance(response.output, list)
+        or not isinstance(text, str)
+        or (not text and not tool_calls)
+        or any(tool_call.name not in offered_tools for tool_call in tool_calls)
+        or len({tool_call.id for tool_call in tool_calls}) != len(tool_calls)
+    ):
+        raise InvalidResponseError
+    try:
+        output = tuple(
+            ResponseItem(item.model_dump(mode="json", exclude_unset=True))
+            for item in response.output
+        )
+    except (AttributeError, TypeError, ValueError) as err:
+        raise InvalidResponseError from err
+    return Completion(text, tool_calls, output)
+
+
 async def _async_read_speech(response: ClientResponse) -> bytes:
     """Read the complete speech stream within the audio size limit."""
     audio = bytearray()
@@ -763,11 +852,9 @@ def _format_image_data_url(attachment: Attachment) -> str:
 
 
 def _format_response_text(
-    response_format: ResponseFormat | None,
-) -> ResponseTextConfigParam | openai.Omit:
-    """Convert an optional structured response format."""
-    if response_format is None:
-        return openai.omit
+    response_format: ResponseFormat,
+) -> ResponseTextConfigParam:
+    """Convert a structured response format."""
     if not response_format.name:
         message = "Structured responses require a name"
         raise ValueError(message)

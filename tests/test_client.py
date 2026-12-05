@@ -812,7 +812,7 @@ async def test_model_catalog_httpx2_wire_response() -> None:
 
 async def test_completion(client: SpaceXAISubscriptionClient, sdk: MagicMock) -> None:
     """Normalize text and client-side tool calls."""
-    response = MagicMock()
+    response = MagicMock(status="completed")
     response.output_text = "Calling a tool"
     response.output = [
         ResponseFunctionToolCall(
@@ -853,7 +853,7 @@ async def test_completion_formats_tool_history(
     client: SpaceXAISubscriptionClient, sdk: MagicMock
 ) -> None:
     """Format prior tool calls and results for the SDK request."""
-    response = MagicMock(output=[], output_text="Done")
+    response = MagicMock(status="completed", output=[], output_text="Done")
     sdk.responses.create.return_value = response
 
     await client.async_create_response(
@@ -893,7 +893,9 @@ async def test_completion_formats_attachments(
     client: SpaceXAISubscriptionClient, sdk: MagicMock
 ) -> None:
     """Format image and PDF attachments on a user message."""
-    sdk.responses.create.return_value = MagicMock(output=[], output_text="Done")
+    sdk.responses.create.return_value = MagicMock(
+        status="completed", output=[], output_text="Done"
+    )
 
     await client.async_create_response(
         "access-token",
@@ -980,7 +982,9 @@ async def test_completion_formats_builtin_tools(
     client: SpaceXAISubscriptionClient, sdk: MagicMock
 ) -> None:
     """Format provider-hosted tools for the SDK request."""
-    sdk.responses.create.return_value = MagicMock(output=[], output_text="Done")
+    sdk.responses.create.return_value = MagicMock(
+        status="completed", output=[], output_text="Done"
+    )
 
     await client.async_create_response(
         "access-token",
@@ -1005,7 +1009,9 @@ async def test_completion_formats_structured_response(
     client: SpaceXAISubscriptionClient, sdk: MagicMock
 ) -> None:
     """Request strict structured output using a named JSON schema."""
-    sdk.responses.create.return_value = MagicMock(output=[], output_text="{}")
+    sdk.responses.create.return_value = MagicMock(
+        status="completed", output=[], output_text="{}"
+    )
 
     await client.async_create_response(
         "access-token",
@@ -1342,9 +1348,12 @@ async def test_completion_logs_rejection_status_only(
 @pytest.mark.parametrize(
     "response",
     [
-        pytest.param(MagicMock(output=[], output_text=""), id="empty"),
+        pytest.param(
+            MagicMock(status="completed", output=[], output_text=""), id="empty"
+        ),
         pytest.param(
             MagicMock(
+                status="completed",
                 output=[
                     ResponseFunctionToolCall(
                         arguments="not-json",
@@ -1359,6 +1368,7 @@ async def test_completion_logs_rejection_status_only(
         ),
         pytest.param(
             MagicMock(
+                status="completed",
                 output=[
                     ResponseFunctionToolCall(
                         arguments="[]",
@@ -1373,6 +1383,7 @@ async def test_completion_logs_rejection_status_only(
         ),
         pytest.param(
             MagicMock(
+                status="completed",
                 output=[
                     ResponseFunctionToolCall(
                         arguments="{}",
@@ -1387,6 +1398,7 @@ async def test_completion_logs_rejection_status_only(
         ),
         pytest.param(
             MagicMock(
+                status="completed",
                 output=[
                     ResponseFunctionToolCall(
                         arguments="{}",

@@ -29,6 +29,10 @@ class InvalidResponseError(SpaceXAISubscriptionError):
     """SpaceXAI returned a response that did not match its contract."""
 
 
+class StreamingUnavailableError(SpaceXAISubscriptionError):
+    """The provider explicitly rejected streaming before starting a response."""
+
+
 class RateLimitError(SpaceXAISubscriptionError):
     """SpaceXAI rate limited the request."""
 

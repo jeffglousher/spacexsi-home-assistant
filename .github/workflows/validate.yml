@@ -41,6 +41,7 @@ jobs:
           "home-assistant-intents==2026.12.1"
           "ha-ffmpeg==3.2.2"
           "mutagen==1.48.1"
+          "mcp==2.3.0"
           "pytest==9.1.1"
           "pytest-asyncio==1.4.0"
       - run: python -m pytest

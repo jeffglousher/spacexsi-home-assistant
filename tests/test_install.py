@@ -253,6 +253,47 @@ async def test_install_and_upgrade(
             assert new_chat["input_data"][1:] == [Message("user", "What color?")]
             assert first_turn.conversation_id in hass.data[_REPLAY_HISTORY]
 
+            from homeassistant.helpers import chat_session
+
+            deltas = []
+            streamed_requests = []
+
+            async def stream_reply(*args, **kwargs):
+                streamed_requests.append(kwargs)
+                yield "Streamed "
+                yield "reply"
+                yield Completion("Streamed reply", ())
+
+            client.async_stream_response = stream_reply
+            with (
+                chat_session.async_get_chat_session(
+                    hass, first_turn.conversation_id, context=Context()
+                ) as session,
+                conversation.async_get_chat_log(
+                    hass,
+                    session,
+                    chat_log_delta_listener=lambda _, delta: deltas.append(delta),
+                ),
+            ):
+                streamed = await conversation.async_converse(
+                    hass,
+                    "Continue.",
+                    session.conversation_id,
+                    Context(),
+                    language="en",
+                    agent_id=agent_entry.entity_id,
+                )
+            assert streamed.response.as_dict()["speech"]["plain"]["speech"] == (
+                "Streamed reply"
+            )
+            assert [delta["content"] for delta in deltas if delta.get("content")] == [
+                "Streamed ",
+                "reply",
+            ]
+            (stream_request,) = streamed_requests
+            assert stream_request["prompt_cache_key"] == first["prompt_cache_key"]
+            assert reasoning in stream_request["input_data"]
+
             (task_entry,) = [
                 row
                 for row in entity_registry.async_entries_for_config_entry(

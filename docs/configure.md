@@ -11,7 +11,9 @@
 
 In **Settings → Voice assistants**, add or edit an assistant and select the SpaceXSI conversation agent. In Assist, select that assistant and try a typed question. To test **Device control**, try asking for the state of one [exposed entity](https://www.home-assistant.io/voice_control/voice_remote_expose_devices/).
 
-For spoken requests, choose your speech-to-text and text-to-speech providers in the assistant. You can use the Grok speech entities or keep your existing providers. Select a language they both support. Choose a voice in the assistant's text-to-speech settings and adjust speaking speed by reconfiguring the SpaceXSI text-to-speech entity. The buffered voice path plays speech after the response is complete.
+For spoken requests, choose your speech-to-text and text-to-speech providers in the assistant. You can use the Grok speech entities or keep your existing providers. Select a language they both support. Choose a voice in the assistant's text-to-speech settings and adjust speaking speed by reconfiguring the SpaceXSI text-to-speech entity.
+
+SpaceXSI streams replies automatically when Assist requests them. For longer answers, a streaming speech provider can start playing before the reply finishes. Short replies can still use Home Assistant's speech cache. If Grok rejects streaming for your session, SpaceXSI can use the buffered path.
 
 ## Give agents access to tools
 

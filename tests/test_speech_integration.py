@@ -4,9 +4,10 @@ import io
 import wave
 from collections.abc import AsyncIterator
 from pathlib import Path
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
+from aiohttp import WSServerHandshakeError
 from homeassistant.components import stt, tts
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.core import HomeAssistant
@@ -78,6 +79,10 @@ async def test_tts_regenerates_cached_phrase_after_speed_change(tmp_path: Path) 
 
     synthesize = AsyncMock(side_effect=synthesize_speech)
     entry.runtime_data.client.async_synthesize_speech = synthesize
+    session = MagicMock()
+    session.ws_connect.return_value.__aenter__ = AsyncMock(
+        side_effect=WSServerHandshakeError(Mock(), (), status=403)
+    )
 
     def entity_at_speed(speed: float) -> SpaceXSITtsEntity:
         entity = SpaceXSITtsEntity(
@@ -89,6 +94,7 @@ async def test_tts_regenerates_cached_phrase_after_speed_change(tmp_path: Path) 
                 unique_id=None,
                 subentry_id="speech-entry",
             ),
+            session,
         )
         entity.hass = hass
         entity.entity_id = "tts.spacexsi_speech"
@@ -123,6 +129,7 @@ async def test_tts_reports_invalid_text_before_requesting_audio(message: str) ->
     entity = SpaceXSITtsEntity(
         entry,
         ConfigSubentry(data={}, subentry_type="tts", title="Speech", unique_id=None),
+        Mock(),
     )
     with pytest.raises(HomeAssistantError) as error:
         await entity.async_get_tts_audio(message, "en", {})

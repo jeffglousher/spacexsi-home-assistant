@@ -1,21 +1,31 @@
 """Verify the Home Assistant Decisions adapter and its probability checks."""
 
+import base64
 import json
+from collections.abc import AsyncIterator
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from homeassistant.components import ai_task
+from aiohttp import ClientSession
+from homeassistant.components import ai_task, media_source
 from homeassistant.components.ai_task.const import DATA_COMPONENT, DATA_PREFERENCES
-from homeassistant.components.conversation import Attachment
+from homeassistant.components.ai_task.services import async_setup_services
+from homeassistant.components.media_source.const import DATA_MEDIA_SOURCE_PLATFORMS
 from homeassistant.config_entries import ConfigEntryState, ConfigSubentry
 from homeassistant.const import CONF_LLM_HASS_API, CONF_MODEL
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import llm
+from httpx2 import AsyncClient, MockTransport, Request, Response
 
-from custom_components.spacexsi._client import AuthenticationError, Completion, Message
+from custom_components.spacexsi._client import (
+    AuthenticationError,
+    Completion,
+    SpaceXAISubscriptionClient,
+)
 from custom_components.spacexsi.ai_task import SpaceXSIAITaskEntity, _parse_evaluation
 from custom_components.spacexsi.config_flow import SpaceXSIEntitySubentryFlow
 from custom_components.spacexsi.const import CONF_ENABLE_DECISIONS
@@ -135,27 +145,35 @@ async def test_reconfigure_filters_unregistered_llm_tools(
     assert data[CONF_LLM_HASS_API] == saved_ids
 
 
-async def test_evaluate_through_home_assistant(
+@pytest.fixture
+async def hass(
     entity: SpaceXSIAITaskEntity, tmp_path: Path
-) -> None:
-    """Dispatch through Home Assistant and return the three native answer types."""
+) -> AsyncIterator[HomeAssistant]:
+    """Register the native AI Task actions for one isolated entity."""
     hass = HomeAssistant(str(tmp_path))
     entity.hass = hass
     hass.data[DATA_COMPONENT] = MagicMock()
     hass.data[DATA_COMPONENT].get_entity.return_value = entity
     hass.data[DATA_PREFERENCES] = MagicMock(evaluate_entity_id=None)
     entity.async_write_ha_state = MagicMock()
+    async_setup_services(hass)
     try:
-        result = await ai_task.async_evaluate(
-            hass,
-            task_name="Assess room activity",
-            entity_id=entity.entity_id,
-            state={"motion": "on"},
-            questions=QUESTIONS,
-        )
+        yield hass
     finally:
         await hass.async_stop(force=True)
 
+
+async def test_evaluate_through_home_assistant(
+    entity: SpaceXSIAITaskEntity, hass: HomeAssistant
+) -> None:
+    """Dispatch through Home Assistant and return the three native answer types."""
+    result = await ai_task.async_evaluate(
+        hass,
+        task_name="Assess room activity",
+        entity_id=entity.entity_id,
+        state={"motion": "on"},
+        questions=QUESTIONS,
+    )
     assert result.as_dict() == {
         "answers": {
             "occupied": {"noul": 0.9, "type": "noul"},
@@ -196,32 +214,108 @@ async def test_evaluate_through_home_assistant(
     assert score["minItems"] == score["maxItems"] == 3
 
 
-async def test_evaluate_passes_attachment_evidence(
-    entity: SpaceXSIAITaskEntity, tmp_path: Path
+@pytest.mark.parametrize(
+    ("mime_type", "reply", "error_key"),
+    [
+        pytest.param("image/png", '{"occupied":0.9}', None, id="snapshot"),
+        pytest.param(
+            "image/png", '{"occupied":null}', "evaluation_inconclusive", id="uncertain"
+        ),
+        pytest.param("video/mp4", None, "unsupported_attachment", id="unsupported"),
+    ],
+)
+async def test_evaluate_camera_attachment_action(
+    entity: SpaceXSIAITaskEntity,
+    hass: HomeAssistant,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mime_type: str,
+    reply: str | None,
+    error_key: str | None,
 ) -> None:
-    """Read the attachment through the shared bounded loader."""
-    hass = HomeAssistant(str(tmp_path))
-    entity.hass = hass
-    image = tmp_path / "snapshot.png"
-    image.write_bytes(b"test snapshot")
-    try:
-        await entity._async_evaluate(
-            ai_task.EvaluationTask(
-                name="Assess an attachment",
-                questions=QUESTIONS,
-                attachments=[Attachment("media-source://fixture", "image/png", image)],
-            )
-        )
-    finally:
-        await hass.async_stop(force=True)
-    evidence: Message = (
-        entity.entry.runtime_data.client.async_create_response.await_args.kwargs[
-            "input_data"
-        ][1]
+    """Resolve an image source through the action and send it as Grok evidence."""
+    snapshot = (
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8"
+        "/x8AAwMCAO+aSLEAAAAASUVORK5CYII="
     )
-    (attachment,) = evidence.attachments
-    assert attachment.data == b"test snapshot"
-    assert attachment.media_type == "image/png"
+    source = MagicMock(spec=media_source.MediaSource)
+    source.async_get_media_image.return_value = media_source.MediaImage(
+        base64.b64decode(snapshot), mime_type
+    )
+    hass.config.components.add(media_source.DOMAIN)
+    hass.data[DATA_MEDIA_SOURCE_PLATFORMS] = SimpleNamespace(
+        async_get_platform=AsyncMock(return_value=source)
+    )
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+    questions = {"occupied": QUESTIONS["occupied"]}
+
+    def respond(request: Request) -> Response:
+        assert reply is not None, "Unsupported media reached the provider"
+        assert request.url.path == "/v1/responses"
+        body = json.loads(request.content)
+        assert body["tools"] == []
+        instructions, evidence = body["input"]
+        assert instructions["role"] == "developer"
+        assert json.loads(instructions["content"].rpartition("\n\n")[2]) == questions
+        assert evidence["role"] == "user"
+        assert evidence["content"][1]["type"] == "input_image"
+        assert (
+            evidence["content"][1]["image_url"] == f"data:image/png;base64,{snapshot}"
+        )
+        return Response(
+            200,
+            json={
+                "id": "camera-evaluation",
+                "object": "response",
+                "created_at": 0,
+                "status": "completed",
+                "model": "grok-test",
+                "output": [
+                    {
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [{"type": "output_text", "text": reply}],
+                    }
+                ],
+            },
+        )
+
+    outcome = pytest.raises(HomeAssistantError) if error_key else nullcontext()
+    content_id = "media-source://camera/camera.synthetic"
+    async with (
+        ClientSession() as websession,
+        AsyncClient(transport=MockTransport(respond)) as transport,
+    ):
+        entity.entry.runtime_data.client = SpaceXAISubscriptionClient(
+            websession, transport
+        )
+        with outcome as error:
+            result = await hass.services.async_call(
+                "ai_task",
+                "evaluate",
+                {
+                    "entity_id": entity.entity_id,
+                    "task_name": "Test camera evaluation",
+                    "questions": questions,
+                    "attachments": [
+                        {
+                            "media_content_id": content_id,
+                            "media_content_type": "image/jpeg",
+                        }
+                    ],
+                },
+                blocking=True,
+                return_response=True,
+            )
+
+    source.async_get_media_image.assert_awaited_once()
+    assert (
+        source.async_get_media_image.await_args.args[0].identifier == "camera.synthetic"
+    )
+    if error_key:
+        assert error.value.translation_key == error_key
+    else:
+        assert result == {"answers": {"occupied": {"type": "noul", "noul": 0.9}}}
 
 
 async def test_evaluate_starts_reauthentication(entity: SpaceXSIAITaskEntity) -> None:
