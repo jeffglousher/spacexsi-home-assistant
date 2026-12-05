@@ -7,6 +7,7 @@ import json
 import time
 from collections.abc import Mapping, Sequence
 from http import HTTPStatus
+from logging import getLogger
 from time import monotonic
 from typing import Any, Literal, cast
 from urllib.parse import urlsplit
@@ -14,6 +15,7 @@ from urllib.parse import urlsplit
 import openai
 from aiohttp import ClientError, ClientResponse, ClientSession, ClientTimeout, FormData
 from httpx2 import AsyncClient as HttpxClient
+from openai.resources.responses import AsyncResponses
 from openai.types.responses import (
     EasyInputMessageParam,
     FunctionToolParam,
@@ -91,6 +93,7 @@ from .models import (
     ToolCall,
 )
 
+_LOGGER = getLogger(__name__)
 _TIMEOUT = ClientTimeout(total=HTTP_TIMEOUT)
 _MAX_EDIT_IMAGES = 5
 _WEBP_HEADER_SIZE = 12
@@ -287,7 +290,8 @@ class SpaceXAISubscriptionClient:
     ) -> Completion:
         """Create a non-streaming Grok response."""
         try:
-            response = await self._sdk(access_token).responses.create(
+            responses: AsyncResponses = self._sdk(access_token).responses
+            response = await responses.create(
                 model=model,
                 input=_format_input(input_data),
                 tools=[_format_tool(tool) for tool in tools],
@@ -307,6 +311,11 @@ class SpaceXAISubscriptionClient:
             raise ConnectionFailureError from err
         except openai.RateLimitError as err:
             raise RateLimitError from err
+        except openai.APIStatusError as err:
+            _LOGGER.warning(
+                "Grok Responses request failed with HTTP %s", err.status_code
+            )
+            raise SpaceXAISubscriptionError from err
         except openai.OpenAIError as err:
             raise SpaceXAISubscriptionError from err
         try:
@@ -517,10 +526,10 @@ class SpaceXAISubscriptionClient:
             raise RequestTimeoutError from err
         except ClientError as err:
             raise ConnectionFailureError from err
-        try:
-            return _required_string(payload, "text")
-        except (KeyError, TypeError) as err:
-            raise InvalidResponseError from err
+        text = payload.get("text")
+        if not isinstance(text, str):
+            raise InvalidResponseError
+        return text
 
     async def async_synthesize_speech(  # noqa: PLR0913
         self,

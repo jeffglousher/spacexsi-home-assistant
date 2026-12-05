@@ -238,6 +238,23 @@ async def test_install_and_upgrade(
         await hass.async_stop(force=True)
 
 
+def test_schedule_command_schema_declares_object_branches() -> None:
+    """Keep Home Assistant's delay choices in Grok's expected format."""
+    from homeassistant.components.intent.llm import ScheduleCommandTool
+
+    from custom_components.spacexsi.conversation import _format_tool
+
+    tool = _format_tool(ScheduleCommandTool(), llm.selector_serializer)
+    assert tool.parameters["type"] == "object"
+    assert tool.parameters["required"] == ["command"]
+    assert tool.parameters["additionalProperties"] is False
+    assert tool.parameters["anyOf"] == [
+        {"type": "object", "required": ["hours"]},
+        {"type": "object", "required": ["minutes"]},
+        {"type": "object", "required": ["seconds"]},
+    ]
+
+
 async def test_attachment_survives_a_tool_round(tmp_path: Path) -> None:
     """Reuse current attachment bytes across requests and omit older attachments."""
     from custom_components.spacexsi._client import Message, ToolResult

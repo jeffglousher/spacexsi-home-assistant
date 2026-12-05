@@ -1318,6 +1318,26 @@ async def test_completion_error(
         )
 
 
+async def test_completion_logs_rejection_status_only(
+    client: SpaceXAISubscriptionClient, sdk: MagicMock, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Record the HTTP status without logging provider or device details."""
+    sdk.responses.create.side_effect = openai.BadRequestError(
+        "private provider details",
+        response=Response(400, request=_REQUEST),
+        body={"test": "private payload"},
+    )
+
+    with pytest.raises(SpaceXAISubscriptionError):
+        await client.async_create_response(
+            "synthetic-token", model="grok-4.7", input_data=[], tools=[]
+        )
+
+    assert "Grok Responses request failed with HTTP 400" in caplog.text
+    assert "private provider details" not in caplog.text
+    assert "private payload" not in caplog.text
+
+
 @pytest.mark.parametrize(
     "response",
     [
@@ -1397,11 +1417,14 @@ async def test_completion_invalid_response(
         )
 
 
+@pytest.mark.parametrize(
+    "transcript", ["Turn on the lamp", ""], ids=["spoken", "silence"]
+)
 async def test_transcribe(
-    client: SpaceXAISubscriptionClient, websession: MagicMock
+    client: SpaceXAISubscriptionClient, websession: MagicMock, transcript: str
 ) -> None:
-    """Transcribe audio with ordered multipart fields."""
-    websession.post.return_value = MockResponse(200, {"text": "Turn on the lamp"})
+    """Preserve provider transcripts, including a successful empty result."""
+    websession.post.return_value = MockResponse(200, {"text": transcript})
 
     text = await client.async_transcribe(
         "access-token",
@@ -1411,7 +1434,7 @@ async def test_transcribe(
         language="en",
     )
 
-    assert text == "Turn on the lamp"
+    assert text == transcript
     request = websession.post.call_args
     assert request.args == (STT_URL,)
     assert request.kwargs["headers"] == {"Authorization": "Bearer access-token"}
@@ -1443,7 +1466,7 @@ async def test_transcribe_without_language(
     ("payload", "status", "expected_error"),
     [
         pytest.param({}, 200, InvalidResponseError, id="missing_text"),
-        pytest.param({"text": ""}, 200, InvalidResponseError, id="empty_text"),
+        pytest.param({"text": None}, 200, InvalidResponseError, id="null_text"),
         pytest.param(ValueError(), 200, InvalidResponseError, id="invalid_json"),
         pytest.param(
             {"error": "invalid_token"}, 401, AuthenticationError, id="authentication"

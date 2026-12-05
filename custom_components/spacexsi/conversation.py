@@ -49,14 +49,15 @@ def _format_tool(
     tool: llm.Tool, custom_serializer: Callable[[Any], Any] | None
 ) -> Tool:
     """Convert a Home Assistant tool to a client tool."""
-    return Tool(
-        tool.name,
-        tool.description,
-        to_openapi(
-            tool.parameters,
-            custom_serializer=custom_serializer,
-        ),
-    )
+    parameters = to_openapi(tool.parameters, custom_serializer=custom_serializer)
+    if parameters.get("type") == "object":
+        # Grok requires an explicit object type on root union branches.
+        # The parent already limits these branches to objects.
+        for keyword in ("anyOf", "oneOf"):
+            for branch in parameters.get(keyword, ()):
+                if isinstance(branch, dict):
+                    branch.setdefault("type", "object")
+    return Tool(tool.name, tool.description, parameters)
 
 
 def _convert_content(
