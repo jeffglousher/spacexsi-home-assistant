@@ -12,13 +12,18 @@ import probatio
 import pytest
 from aiohttp import ClientSession
 from homeassistant import loader
+from homeassistant.auth.const import GROUP_ID_ADMIN, GROUP_ID_USER
 from homeassistant.bootstrap import async_from_config_dict
 from homeassistant.components import ai_task, conversation, stt
 from homeassistant.components.conversation.chat_log import Attachment
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceValidationError,
+    Unauthorized,
+)
 from homeassistant.helpers import entity_registry, llm, selector
 from httpx2 import AsyncClient, MockTransport, Request, Response
 
@@ -436,27 +441,40 @@ async def test_install_and_upgrade(
         await hass.async_stop(force=True)
 
 
-async def test_assist_tool_schemas(tmp_path: Path) -> None:
-    """Keep the native Assist tool definitions compatible with Grok."""
+@pytest.mark.parametrize("api_id", [llm.LLM_API_ASSIST, llm.LLM_API_HOME_ASSISTANT])
+async def test_native_llm_tool_schemas(tmp_path: Path, api_id: str) -> None:
+    """Check native tool definitions and Home Assistant's administrator boundary."""
     from custom_components.spacexsi.conversation import _format_tool
 
     hass = HomeAssistant(str(tmp_path))
     loader.async_setup(hass)
     hass.config.skip_pip = True
     try:
-        assert await async_from_config_dict({"conversation": {}}, hass) is hass
-        api = await llm.async_get_api(
-            hass,
-            llm.LLM_API_ASSIST,
-            llm.LLMContext(
-                platform="spacexsi",
-                context=None,
-                language="en",
-                assistant="conversation",
-                device_id=None,
-                agent_id="conversation.test_agent",
-            ),
+        config = {"conversation": {}, "config": {}, "automation": []}
+        assert await async_from_config_dict(config, hass) is hass
+        llm_context = llm.LLMContext(
+            platform="spacexsi",
+            context=None,
+            language="en",
+            assistant="conversation",
+            device_id=None,
+            agent_id="conversation.test_agent",
         )
+        if api_id == llm.LLM_API_HOME_ASSISTANT:
+            with pytest.raises(Unauthorized):
+                await llm.async_get_api(hass, api_id, llm_context)
+            admin = await hass.auth.async_create_user(
+                "Test admin", group_ids=[GROUP_ID_ADMIN]
+            )
+            user = await hass.auth.async_create_user(
+                "Test resident", group_ids=[GROUP_ID_USER]
+            )
+            llm_context.context = Context(user_id=user.id)
+            with pytest.raises(Unauthorized):
+                await llm.async_get_api(hass, api_id, llm_context)
+            llm_context.context = Context(user_id=admin.id)
+
+        api = await llm.async_get_api(hass, api_id, llm_context)
         schemas = {
             tool.name: _format_tool(tool, api.custom_serializer).parameters
             for tool in api.tools
@@ -467,14 +485,23 @@ async def test_assist_tool_schemas(tmp_path: Path) -> None:
                 for branch in schema.get(keyword, ()):
                     assert branch.get("type") == "object", (name, keyword, branch)
 
-        schedule = schemas["intent__schedule_command"]
-        assert schedule["required"] == ["command"]
-        assert schedule["additionalProperties"] is False
-        assert {tuple(branch["required"]) for branch in schedule["anyOf"]} == {
-            ("hours",),
-            ("minutes",),
-            ("seconds",),
-        }
+        if api_id == llm.LLM_API_ASSIST:
+            schedule = schemas["intent__schedule_command"]
+            assert schedule["required"] == ["command"]
+            assert schedule["additionalProperties"] is False
+            assert {tuple(branch["required"]) for branch in schedule["anyOf"]} == {
+                ("hours",),
+                ("minutes",),
+                ("seconds",),
+            }
+            assert "config__get_config_entries" not in schemas
+        else:
+            assert {
+                "automation__get_config",
+                "config__get_config_entries",
+                "config__update_area_settings",
+                "config__update_device_settings",
+            } <= schemas.keys()
     finally:
         await hass.async_stop(force=True)
 

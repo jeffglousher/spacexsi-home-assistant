@@ -5,7 +5,7 @@ SpaceXSI is a Home Assistant custom integration. The Marketplace installs `custo
 ## Check the candidate
 
 1. Use Python 3.14 in an isolated environment. Install the packages from the `client-tests` job in [Validate](../.github/workflows/validate.yml), then run `python -m pytest` from the repository root.
-2. On a test Home Assistant, verify device-code setup and same-account reauthentication. Try a two-turn Assist conversation that calls a read-only tool, a speech-to-text and text-to-speech round trip, and one AI Task. Exercise any changed integrations or actions, including their error paths.
+2. On a test Home Assistant, verify device-code setup and same-account reauthentication. Try a two-turn Assist conversation with an exposed entity and use a separate administrator agent to read a test automation. Run a spoken Assist turn, **Suggest** on a test automation, and **Evaluate** with a synthetic camera snapshot. Exercise any changed media actions, including their error paths.
 3. When the Responses path changes, test it through the subscription endpoint. Check that follow-up requests reuse the conversation key and replay the earlier reasoning and tool items unchanged. Use a long, stable prefix and check `usage.input_tokens_details.cached_tokens` when the endpoint reports it. A prompt that includes the current time can change on each turn and reduce cache reuse.
 4. Confirm the version in `custom_components/spacexsi/manifest.json` and the minimum Home Assistant version in `hacs.json`. Review the committed tree and release notes for test data, credentials, and local artifacts before pushing.
 

@@ -1,4 +1,4 @@
-name: Assist tool compatibility
+name: Home Assistant AI tool compatibility
 
 on:
   schedule:
@@ -30,5 +30,5 @@ jobs:
           python -m pip install --constraint "$constraints" \
             "homeassistant==$version" "openai>=3.26.0,<4" gazetteer-matcher hassil home-assistant-intents \
             ha-ffmpeg mutagen "pytest==9.1.1" "pytest-asyncio==1.4.0"
-      - name: Check native Assist tools
-        run: python -m pytest -q tests/test_install.py::test_assist_tool_schemas
+      - name: Check Device control and administrator tools
+        run: python -m pytest -q tests/test_install.py::test_native_llm_tool_schemas
