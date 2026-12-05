@@ -154,6 +154,11 @@ async def async_publish_media(
             translation_domain=DOMAIN,
             translation_key="media_not_local",
         )
+    if not (media.mime_type or "").startswith(("image/", "video/")):
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="unsupported_media",
+        )
     signed_path = async_sign_path(hass, media.url, _MEDIA_URL_EXPIRY)
     try:
         base_url = get_url(hass, prefer_external=True, prefer_cloud=True)

@@ -52,7 +52,7 @@
   "config_subentries": {
     "ai_task_data": {
       "abort": {
-        "entry_not_loaded": "Cannot add an AI task while the configuration is disabled.",
+        "entry_not_loaded": "SpaceXSI must be loaded before you can add or reconfigure an AI task.",
         "reconfigure_successful": "Reconfiguration was successful"
       },
       "entry_type": "AI task",
@@ -76,7 +76,7 @@
     },
     "conversation": {
       "abort": {
-        "entry_not_loaded": "Cannot add a conversation agent while the configuration is disabled.",
+        "entry_not_loaded": "SpaceXSI must be loaded before you can add or reconfigure a conversation agent.",
         "reconfigure_successful": "Reconfiguration was successful"
       },
       "entry_type": "Conversation agent",
@@ -108,7 +108,7 @@
     },
     "stt": {
       "abort": {
-        "entry_not_loaded": "Cannot add a speech-to-text service while the configuration is disabled.",
+        "entry_not_loaded": "SpaceXSI must be loaded before you can add or reconfigure a speech-to-text service.",
         "reconfigure_successful": "Reconfiguration was successful"
       },
       "entry_type": "Speech-to-text",
@@ -126,7 +126,7 @@
     },
     "tts": {
       "abort": {
-        "entry_not_loaded": "Cannot add a text-to-speech service while the configuration is disabled.",
+        "entry_not_loaded": "SpaceXSI must be loaded before you can add or reconfigure a text-to-speech service.",
         "reconfigure_successful": "Reconfiguration was successful"
       },
       "entry_type": "Text-to-speech",
@@ -182,7 +182,7 @@
       "message": "Home Assistant does not have a local media directory configured."
     },
     "model_unavailable": {
-      "message": "The selected Grok model {model} is no longer available to your account. Reconfigure the affected conversation agent to select an available model."
+      "message": "The selected Grok model {model} is no longer available. Reload SpaceXSI to refresh the model list, then reconfigure the affected agent or AI task."
     },
     "no_models_available": {
       "message": "No Grok models are available for the signed-in account."
@@ -194,7 +194,7 @@
       "message": "Image editing supports up to five source images."
     },
     "tool_iteration_limit": {
-      "message": "The SpaceXSI conversation exceeded the tool-call limit."
+      "message": "SpaceXSI stopped after reaching the tool-call limit."
     },
     "unsupported_attachment": {
       "message": "The attachment {filename} is not a JPEG image, PNG image, or PDF."

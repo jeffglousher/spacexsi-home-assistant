@@ -125,6 +125,17 @@ class SpaceXSISttEntity(stt.SpeechToTextEntity, SpaceXSISpeechEntity):
         return [stt.AudioChannels.CHANNEL_MONO, stt.AudioChannels.CHANNEL_STEREO]
 
     @override
+    def check_metadata(self, metadata: stt.SpeechMetadata) -> bool:
+        """Accept only audio format and codec pairs this provider can upload."""
+        return super().check_metadata(metadata) and (
+            metadata.format,
+            metadata.codec,
+        ) in (
+            (stt.AudioFormats.WAV, stt.AudioCodecs.PCM),
+            (stt.AudioFormats.OGG, stt.AudioCodecs.OPUS),
+        )
+
+    @override
     async def async_process_audio_stream(
         self, metadata: stt.SpeechMetadata, stream: AsyncIterable[bytes]
     ) -> stt.SpeechResult:

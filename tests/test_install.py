@@ -6,18 +6,19 @@ import shutil
 from pathlib import Path
 from time import time
 from types import MappingProxyType
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
+import probatio
 import pytest
 from homeassistant import loader
 from homeassistant.bootstrap import async_from_config_dict
-from homeassistant.components import ai_task, conversation
+from homeassistant.components import ai_task, conversation, stt
 from homeassistant.components.conversation.chat_log import Attachment
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Context, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_registry, llm
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import entity_registry, llm, selector
 
 
 async def test_install_and_upgrade(
@@ -32,9 +33,14 @@ async def test_install_and_upgrade(
     from custom_components.spacexsi import config_flow
     from custom_components.spacexsi._client import (
         Account,
+        Completion,
         DeviceAuthorization,
         GeneratedImage,
+        Message,
         OAuthToken,
+        ResponseItem,
+        ToolCall,
+        ToolResult,
     )
     from custom_components.spacexsi.entity import configured_model
 
@@ -178,6 +184,54 @@ async def test_install_and_upgrade(
             assert set(entry.subentries) == {row["subentry_id"] for row in subentries}
             assert "has an update listener and should use it" not in caplog.text
 
+            agent_entry = next(
+                row
+                for row in entity_registry.async_entries_for_config_entry(
+                    registry, entry.entry_id
+                )
+                if row.config_subentry_id == "test-0"
+            )
+            reasoning = ResponseItem(
+                {
+                    "type": "reasoning",
+                    "id": "reasoning-fixture",
+                    "summary": [],
+                    "encrypted_content": "opaque-state",
+                }
+            )
+            client.async_create_response = AsyncMock(
+                side_effect=[
+                    Completion("Got it", (), (reasoning,)),
+                    Completion("Blue", ()),
+                ]
+            )
+            first_turn = await conversation.async_converse(
+                hass,
+                "Remember blue.",
+                None,
+                Context(),
+                language="en",
+                agent_id=agent_entry.entity_id,
+            )
+            assert first_turn.conversation_id
+            await conversation.async_converse(
+                hass,
+                "What color?",
+                first_turn.conversation_id,
+                Context(),
+                language="en",
+                agent_id=agent_entry.entity_id,
+            )
+            first, next_turn = (
+                call.kwargs for call in client.async_create_response.await_args_list
+            )
+            assert first["prompt_cache_key"] == next_turn["prompt_cache_key"]
+            assert next_turn["input_data"][1:] == [
+                Message("user", "Remember blue."),
+                reasoning,
+                Message("user", "What color?"),
+            ]
+
             image_model = "grok-imagine-image-fixture"
             result = await hass.config_entries.subentries.async_init(
                 (entry.entry_id, "ai_task_data"),
@@ -208,6 +262,60 @@ async def test_install_and_upgrade(
             client.async_generate_image.assert_awaited_once_with(
                 "synthetic-new-access", model=image_model, prompt="Draw a square"
             )
+
+            native_call = ResponseItem(
+                {
+                    "type": "function_call",
+                    "id": "provider-item",
+                    "call_id": "test-call",
+                    "name": "llm__GetDateTime",
+                    "arguments": "{}",
+                }
+            )
+            client.async_create_response = AsyncMock(
+                side_effect=[
+                    Completion(
+                        "",
+                        (ToolCall("test-call", "llm__GetDateTime", {}),),
+                        (native_call,),
+                    ),
+                    Completion('{"color":null}', ()),
+                ]
+            )
+            result = await ai_task.async_generate_data(
+                hass,
+                task_name="Resolve the result",
+                entity_id=task_entry.entity_id,
+                instructions="Read the date and leave the color empty if unknown.",
+                structure=probatio.Schema(
+                    {
+                        probatio.Optional("color"): selector.SelectSelector(
+                            {"options": ["red", "blue"]}
+                        )
+                    }
+                ),
+                llm_api=next(
+                    api
+                    for api in llm.async_get_apis(hass)
+                    if api.id == llm.LLM_API_ASSIST
+                ),
+            )
+            assert result.data == {"color": None}
+            first, follow_up = (
+                call.kwargs for call in client.async_create_response.await_args_list
+            )
+            assert "llm__GetDateTime" in {tool.name for tool in first["tools"]}
+            assert first["response_format"] == follow_up["response_format"]
+            assert first["prompt_cache_key"] == follow_up["prompt_cache_key"]
+            assert follow_up["input_data"][:-1] == [*first["input_data"], native_call]
+            assert first["response_format"].schema["properties"]["color"]["anyOf"] == [
+                {"type": "string", "enum": ["red", "blue"]},
+                {"type": "null"},
+            ]
+            tool_result = follow_up["input_data"][-1]
+            assert isinstance(tool_result, ToolResult)
+            assert tool_result.call_id == "test-call"
+            assert json.loads(tool_result.output)["data"]["date"]
 
             client.async_get_account.return_value = Account("new-fixture", None, None)
             original_catalog = client.async_list_models.return_value
@@ -281,6 +389,33 @@ async def test_assist_tool_schemas(tmp_path: Path) -> None:
         await hass.async_stop(force=True)
 
 
+@pytest.mark.parametrize(
+    ("audio_format", "codec", "accepted"),
+    [
+        (stt.AudioFormats.WAV, stt.AudioCodecs.PCM, True),
+        (stt.AudioFormats.OGG, stt.AudioCodecs.OPUS, True),
+        (stt.AudioFormats.WAV, stt.AudioCodecs.OPUS, False),
+        (stt.AudioFormats.OGG, stt.AudioCodecs.PCM, False),
+    ],
+)
+def test_speech_format_matches_codec(
+    audio_format: stt.AudioFormats, codec: stt.AudioCodecs, accepted: bool
+) -> None:
+    """Reject metadata that would pair an audio container with the wrong codec."""
+    from custom_components.spacexsi.stt import SpaceXSISttEntity
+
+    entity = SpaceXSISttEntity(MagicMock(), MagicMock())
+    metadata = stt.SpeechMetadata(
+        "en",
+        audio_format,
+        codec,
+        stt.AudioBitRates.BITRATE_16,
+        stt.AudioSampleRates.SAMPLERATE_16000,
+        stt.AudioChannels.CHANNEL_MONO,
+    )
+    assert entity.check_metadata(metadata) is accepted
+
+
 async def test_attachment_survives_a_tool_round(tmp_path: Path) -> None:
     """Reuse current attachment bytes across requests and omit older attachments."""
     from custom_components.spacexsi._client import Message, ToolResult
@@ -320,3 +455,49 @@ async def test_attachment_survives_a_tool_round(tmp_path: Path) -> None:
         ]
     finally:
         await hass.async_stop(force=True)
+
+
+def test_provider_history_stays_with_its_agent_and_model() -> None:
+    """Use only the visible reply if the account, agent, or model changes."""
+    from custom_components.spacexsi._client import Message, ResponseItem
+    from custom_components.spacexsi.conversation import (
+        _convert_content,
+        _NativeResponse,
+    )
+
+    scope = ("account", "conversation.agent", "grok-fixture")
+    item = ResponseItem({"type": "reasoning", "encrypted_content": "opaque-state"})
+    reply = conversation.AssistantContent(
+        agent_id=scope[1],
+        content="Visible reply",
+        native=_NativeResponse(scope, (item,)),
+    )
+    assert _convert_content([reply], scope=scope) == [item]
+    assert "opaque-state" not in repr(reply.native)
+    assert "native" not in reply.as_dict()
+
+    for other_scope in (
+        ("different-account", *scope[1:]),
+        (scope[0], "conversation.other", scope[2]),
+        (*scope[:2], "grok-other"),
+    ):
+        assert _convert_content([reply], scope=other_scope) == [
+            Message("assistant", "Visible reply")
+        ]
+
+
+async def test_publish_media_rejects_other_local_files(tmp_path: Path) -> None:
+    """Do not sign a local file outside the action's image and video contract."""
+    from custom_components.spacexsi import media
+
+    resolved = MagicMock(path=tmp_path / "fixture.txt", mime_type="text/plain")
+    with (
+        patch.object(media.media_source, "async_resolve_media", return_value=resolved),
+        patch.object(media, "async_sign_path") as sign_path,
+        pytest.raises(ServiceValidationError) as error,
+    ):
+        await media.async_publish_media(
+            MagicMock(), "media-source://media_source/local/fixture.txt"
+        )
+    assert error.value.translation_key == "unsupported_media"
+    sign_path.assert_not_called()

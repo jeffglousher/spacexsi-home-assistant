@@ -145,7 +145,14 @@ class GeneratedVideo:
     respect_moderation: bool
 
 
-type InputItem = Message | ToolCall | ToolResult
+@dataclass(frozen=True, slots=True)
+class ResponseItem:
+    """An unchanged provider output item for stateless replay."""
+
+    data: dict[str, Any] = field(repr=False)
+
+
+type InputItem = Message | ToolCall | ToolResult | ResponseItem
 type ResponseTool = Tool | BuiltinTool
 
 
@@ -155,3 +162,4 @@ class Completion:
 
     text: str
     tool_calls: tuple[ToolCall, ...]
+    output: tuple[ResponseItem, ...] = ()

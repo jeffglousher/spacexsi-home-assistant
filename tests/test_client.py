@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import json
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Generator, Sequence
 from typing import Any, Self
@@ -2035,14 +2036,21 @@ async def test_generate_video_poll_http_error(
 
 
 @pytest.fixture
+def wire_requests() -> list[dict[str, Any]]:
+    """Capture requests sent by the real SDK."""
+    return []
+
+
+@pytest.fixture
 async def wire_client(
-    wire_output: object,
+    wire_output: object, wire_requests: list[dict[str, Any]]
 ) -> AsyncGenerator[SpaceXAISubscriptionClient]:
     """Use the real SDK to decode synthetic HTTP responses."""
 
     def respond(request: Request) -> Response:
         assert request.method == "POST"
         assert request.url.path == "/v1/responses"
+        wire_requests.append(json.loads(request.content))
         return Response(
             200,
             json={
@@ -2207,6 +2215,12 @@ async def test_completion_rejects_invalid_wire_response(
         pytest.param(
             [
                 {
+                    "type": "reasoning",
+                    "id": "reasoning-1",
+                    "summary": [],
+                    "encrypted_content": "opaque-content",
+                },
+                {
                     "type": "web_search_call",
                     "id": "search-1",
                     "status": "completed",
@@ -2257,19 +2271,58 @@ async def test_completion_rejects_invalid_wire_response(
 )
 async def test_completion_accepts_valid_wire_response(
     wire_client: SpaceXAISubscriptionClient,
+    wire_output: list[dict[str, Any]],
+    wire_requests: list[dict[str, Any]],
     tools: Sequence[ResponseTool],
     expected: Completion,
 ) -> None:
-    """Keep supported text and offered function calls through the real SDK."""
-    assert (
-        await wire_client.async_create_response(
-            "access-token",
-            model="grok-4.6",
-            input_data=[Message("user", "Hello")],
-            tools=tools,
-        )
-        == expected
+    """Replay provider items unchanged and answer only local tool calls."""
+    input_data = [Message("user", "Hello")]
+    completion = await wire_client.async_create_response(
+        "access-token",
+        model="grok-4.6",
+        input_data=input_data,
+        tools=tools,
+        prompt_cache_key="fixture-session",
     )
+    assert completion.text == expected.text
+    assert completion.tool_calls == expected.tool_calls
+    assert [item.data for item in completion.output] == wire_output
+
+    tool_results = [
+        ToolResult(call.id, '{"ok":true}') for call in completion.tool_calls
+    ]
+    await wire_client.async_create_response(
+        "access-token",
+        model="grok-4.6",
+        input_data=[
+            *input_data,
+            *completion.output,
+            *tool_results,
+            Message("user", "Continue"),
+        ],
+        tools=tools,
+        prompt_cache_key="fixture-session",
+    )
+    first, follow_up = wire_requests
+    for request in (first, follow_up):
+        assert request["include"] == ["reasoning.encrypted_content"]
+        assert request["prompt_cache_key"] == "fixture-session"
+        assert request["store"] is False
+        assert "previous_response_id" not in request
+    assert follow_up["input"] == [
+        *first["input"],
+        *wire_output,
+        *[
+            {
+                "type": "function_call_output",
+                "call_id": result.call_id,
+                "output": result.output,
+            }
+            for result in tool_results
+        ],
+        {"type": "message", "role": "user", "content": "Continue"},
+    ]
 
 
 @pytest.mark.parametrize("status", [307, 308])

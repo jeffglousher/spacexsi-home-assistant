@@ -1,6 +1,8 @@
 """Conversation support for SpaceXSI."""
 
 from collections.abc import AsyncGenerator, Callable, Iterable, Sequence
+from dataclasses import dataclass
+from hashlib import sha256
 from pathlib import Path
 from typing import Any, Literal, override
 
@@ -24,6 +26,8 @@ from ._client import (
     InvalidResponseError,
     Message,
     PermissionDeniedError,
+    ResponseFormat,
+    ResponseItem,
     ResponseTool,
     SpaceXAISubscriptionError,
     Tool,
@@ -45,6 +49,14 @@ from .models import SpaceXSIConfigEntry
 PARALLEL_UPDATES = 0
 
 
+@dataclass(frozen=True, slots=True)
+class _NativeResponse:
+    """Provider items scoped to the agent, account entry and model that made them."""
+
+    scope: tuple[str, str, str]
+    items: tuple[ResponseItem, ...]
+
+
 def _format_tool(
     tool: llm.Tool, custom_serializer: Callable[[Any], Any] | None
 ) -> Tool:
@@ -64,6 +76,7 @@ def _convert_content(
     chat_content: Iterable[conversation.Content],
     attached_turn: tuple[conversation.UserContent, tuple[Attachment, ...]]
     | None = None,
+    scope: tuple[str, str, str] | None = None,
 ) -> list[InputItem]:
     """Convert Home Assistant chat content to client input."""
     messages: list[InputItem] = []
@@ -77,6 +90,13 @@ def _convert_content(
                     ),
                 )
             )
+            continue
+        if (
+            isinstance(content, conversation.AssistantContent)
+            and isinstance(content.native, _NativeResponse)
+            and content.native.scope == scope
+        ):
+            messages.extend(content.native.items)
             continue
         if attached_turn is not None and content is attached_turn[0]:
             messages.append(Message("user", content.content, attached_turn[1]))
@@ -117,15 +137,6 @@ async def _async_prepare_attached_turn(
         [(item.path, item.mime_type) for item in attachments],
     )
     return latest_user, prepared
-
-
-async def _async_convert_content(
-    hass: HomeAssistant, chat_content: Sequence[conversation.Content]
-) -> list[InputItem]:
-    """Convert the chat log for a single provider request."""
-    return _convert_content(
-        chat_content, await _async_prepare_attached_turn(hass, chat_content)
-    )
 
 
 def _prepare_attachments(files: list[tuple[Path, str]]) -> tuple[Attachment, ...]:
@@ -191,6 +202,7 @@ def _tool_input(tool_call: ToolCall) -> llm.ToolInput:
 
 async def _transform_response(
     response: Completion,
+    scope: tuple[str, str, str],
 ) -> AsyncGenerator[conversation.AssistantContentDeltaDict]:
     """Transform a client response to Home Assistant content."""
     tool_calls = [_tool_input(item) for item in response.tool_calls]
@@ -198,7 +210,79 @@ async def _transform_response(
         "role": "assistant",
         "content": response.text or None,
         "tool_calls": tool_calls or None,
+        "native": _NativeResponse(scope, response.output) if response.output else None,
     }
+
+
+async def _async_handle_chat_log(
+    entry: SpaceXSIConfigEntry,
+    subentry: ConfigSubentry,
+    chat_log: conversation.ChatLog,
+    agent_id: str,
+    *,
+    response_format: ResponseFormat | None = None,
+    builtin_tools: Sequence[BuiltinTool] = (),
+) -> Completion:
+    """Run a Responses turn and execute tools through Home Assistant."""
+    hass = chat_log.hass
+    model = configured_model(entry, subentry)
+    scope = (entry.entry_id, agent_id, model)
+    cache_key = sha256(
+        json_dumps((*scope, chat_log.conversation_id)).encode()
+    ).hexdigest()
+    attached_turn = await _async_prepare_attached_turn(hass, chat_log.content)
+    tools: list[ResponseTool] = []
+    if chat_log.llm_api:
+        tools = [
+            _format_tool(tool, chat_log.llm_api.custom_serializer)
+            for tool in chat_log.llm_api.tools
+        ]
+    tools.extend(builtin_tools)
+
+    for _iteration in range(MAX_TOOL_ITERATIONS):
+        try:
+            response = await entry.runtime_data.client.async_create_response(
+                await async_access_token(hass, entry),
+                model=model,
+                input_data=_convert_content(chat_log.content, attached_turn, scope),
+                tools=tools,
+                response_format=response_format,
+                prompt_cache_key=cache_key,
+            )
+        except AuthenticationError as err:
+            entry.async_start_reauth(hass)
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_auth",
+            ) from err
+        except InvalidResponseError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_response",
+            ) from err
+        except PermissionDeniedError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="not_entitled",
+            ) from err
+        except SpaceXAISubscriptionError as err:
+            LOGGER.error("Error communicating with SpaceXSI: %s", type(err).__name__)
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="api_error",
+            ) from err
+
+        async for _content in chat_log.async_add_delta_content_stream(
+            agent_id, _transform_response(response, scope)
+        ):
+            pass
+        if not chat_log.unresponded_tool_results:
+            return response
+
+    raise HomeAssistantError(
+        translation_domain=DOMAIN,
+        translation_key="tool_iteration_limit",
+    )
 
 
 async def async_setup_entry(
@@ -265,67 +349,20 @@ class SpaceXSIConversationEntity(
         except conversation.ConverseError as err:
             return err.as_conversation_result()
 
-        await self._async_handle_chat_log(chat_log)
-        return conversation.async_get_result_from_chat_log(user_input, chat_log)
-
-    async def _async_handle_chat_log(self, chat_log: conversation.ChatLog) -> None:
-        """Send the chat log to SpaceXSI and execute Home Assistant tools."""
-        model = configured_model(self.entry, self.subentry)
-        attached_turn = await _async_prepare_attached_turn(self.hass, chat_log.content)
-        tools: list[ResponseTool] = []
-        if chat_log.llm_api:
-            tools = [
-                _format_tool(tool, chat_log.llm_api.custom_serializer)
-                for tool in chat_log.llm_api.tools
-            ]
-        if self.subentry.data.get(CONF_WEB_SEARCH):
-            tools.append(BuiltinTool("web_search"))
-        if self.subentry.data.get(CONF_X_SEARCH):
-            tools.append(BuiltinTool("x_search"))
-        if self.subentry.data.get(CONF_CODE_INTERPRETER):
-            tools.append(BuiltinTool("code_interpreter"))
-
-        for _iteration in range(MAX_TOOL_ITERATIONS):
-            try:
-                response = await self.entry.runtime_data.client.async_create_response(
-                    await async_access_token(self.hass, self.entry),
-                    model=model,
-                    input_data=_convert_content(chat_log.content, attached_turn),
-                    tools=tools,
-                )
-            except AuthenticationError as err:
-                self.entry.async_start_reauth(self.hass)
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN,
-                    translation_key="invalid_auth",
-                ) from err
-            except InvalidResponseError as err:
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN,
-                    translation_key="invalid_response",
-                ) from err
-            except PermissionDeniedError as err:
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN,
-                    translation_key="not_entitled",
-                ) from err
-            except SpaceXAISubscriptionError as err:
-                LOGGER.error(
-                    "Error communicating with SpaceXSI: %s", type(err).__name__
-                )
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN,
-                    translation_key="api_error",
-                ) from err
-
-            async for _content in chat_log.async_add_delta_content_stream(
-                self.entity_id, _transform_response(response)
-            ):
-                pass
-            if not chat_log.unresponded_tool_results:
-                return
-
-        raise HomeAssistantError(
-            translation_domain=DOMAIN,
-            translation_key="tool_iteration_limit",
+        builtin_tools = [
+            BuiltinTool(tool)
+            for option, tool in (
+                (CONF_WEB_SEARCH, "web_search"),
+                (CONF_X_SEARCH, "x_search"),
+                (CONF_CODE_INTERPRETER, "code_interpreter"),
+            )
+            if self.subentry.data.get(option)
+        ]
+        await _async_handle_chat_log(
+            self.entry,
+            self.subentry,
+            chat_log,
+            self.entity_id,
+            builtin_tools=builtin_tools,
         )
+        return conversation.async_get_result_from_chat_log(user_input, chat_log)

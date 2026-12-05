@@ -29,7 +29,10 @@ from openai.types.responses import (
     ResponseTextConfigParam,
     ToolParam,
 )
-from openai.types.responses.response_input_param import FunctionCallOutput
+from openai.types.responses.response_input_param import (
+    FunctionCallOutput,
+    ResponseInputItemParam,
+)
 
 from .const import (
     API_BASE_URL,
@@ -88,6 +91,7 @@ from .models import (
     Message,
     OAuthToken,
     ResponseFormat,
+    ResponseItem,
     ResponseTool,
     Tool,
     ToolCall,
@@ -287,6 +291,7 @@ class SpaceXAISubscriptionClient:
         input_data: Sequence[InputItem],
         tools: Sequence[ResponseTool],
         response_format: ResponseFormat | None = None,
+        prompt_cache_key: str | None = None,
     ) -> Completion:
         """Create a non-streaming Grok response."""
         try:
@@ -297,6 +302,8 @@ class SpaceXAISubscriptionClient:
                 tools=[_format_tool(tool) for tool in tools],
                 parallel_tool_calls=False,
                 store=False,
+                include=["reasoning.encrypted_content"],
+                prompt_cache_key=prompt_cache_key or openai.omit,
                 text=_format_response_text(response_format),
                 extra_headers={"x-grok-model-override": model},
                 timeout=RESPONSE_TIMEOUT,
@@ -335,7 +342,14 @@ class SpaceXAISubscriptionClient:
             or any(tool_call.name not in offered_tools for tool_call in tool_calls)
         ):
             raise InvalidResponseError
-        return Completion(text, tool_calls)
+        try:
+            output = tuple(
+                ResponseItem(item.model_dump(mode="json", exclude_unset=True))
+                for item in response.output
+            )
+        except (AttributeError, TypeError, ValueError) as err:
+            raise InvalidResponseError from err
+        return Completion(text, tool_calls, output)
 
     async def async_generate_image(
         self,
@@ -643,6 +657,8 @@ def _format_input(items: Sequence[InputItem]) -> ResponseInputParam:
                     call_id=item.id,
                 )
             )
+        elif isinstance(item, ResponseItem):
+            result.append(cast("ResponseInputItemParam", item.data))
         else:
             result.append(
                 FunctionCallOutput(

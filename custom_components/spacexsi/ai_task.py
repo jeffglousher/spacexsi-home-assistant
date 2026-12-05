@@ -24,8 +24,8 @@ from ._client import (
     SpaceXAISubscriptionError,
 )
 from .const import CONF_IMAGE_MODEL, DOMAIN, LOGGER, RECOMMENDED_IMAGE_MODEL
-from .conversation import _async_convert_content, _prepare_attachments
-from .entity import async_access_token, configured_model
+from .conversation import _async_handle_chat_log, _prepare_attachments
+from .entity import async_access_token
 from .models import SpaceXSIConfigEntry
 
 PARALLEL_UPDATES = 0
@@ -46,10 +46,7 @@ def _adjust_schema(schema: dict[str, Any]) -> None:
         for name, prop_info in properties.items():
             _adjust_schema(prop_info)
             if name not in required:
-                if isinstance(prop_info.get("type"), str):
-                    prop_info["type"] = [prop_info["type"], "null"]
-                else:
-                    properties[name] = {"anyOf": [prop_info, {"type": "null"}]}
+                properties[name] = {"anyOf": [prop_info, {"type": "null"}]}
                 required.append(name)
     elif schema.get("type") == "array" and "items" in schema:
         _adjust_schema(schema["items"])
@@ -119,44 +116,14 @@ class SpaceXSIAITaskEntity(ai_task.AITaskEntity):
         chat_log: conversation.ChatLog,
     ) -> ai_task.GenDataTaskResult:
         """Generate unstructured or structured data."""
-        model = configured_model(self.entry, self.subentry)
-        try:
-            response = await self.entry.runtime_data.client.async_create_response(
-                await async_access_token(self.hass, self.entry),
-                model=model,
-                input_data=await _async_convert_content(self.hass, chat_log.content),
-                tools=[],
-                response_format=_format_response_format(task, chat_log),
-            )
-        except AuthenticationError as err:
-            self.entry.async_start_reauth(self.hass)
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="invalid_auth",
-            ) from err
-        except InvalidResponseError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="invalid_response",
-            ) from err
-        except PermissionDeniedError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="not_entitled",
-            ) from err
-        except SpaceXAISubscriptionError as err:
-            LOGGER.error("Error communicating with SpaceXSI: %s", type(err).__name__)
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="api_error",
-            ) from err
-
-        chat_log.async_add_assistant_content_without_tools(
-            conversation.AssistantContent(
-                agent_id=self.entity_id,
-                content=response.text,
-            )
+        response = await _async_handle_chat_log(
+            self.entry,
+            self.subentry,
+            chat_log,
+            self.entity_id,
+            response_format=_format_response_format(task, chat_log),
         )
+
         data: Any = response.text
         if task.structure is not None:
             try:
