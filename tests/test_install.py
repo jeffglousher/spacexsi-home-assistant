@@ -238,21 +238,47 @@ async def test_install_and_upgrade(
         await hass.async_stop(force=True)
 
 
-def test_schedule_command_schema_declares_object_branches() -> None:
-    """Keep Home Assistant's delay choices in Grok's expected format."""
-    from homeassistant.components.intent.llm import ScheduleCommandTool
-
+async def test_assist_tool_schemas(tmp_path: Path) -> None:
+    """Keep the native Assist tool definitions compatible with Grok."""
     from custom_components.spacexsi.conversation import _format_tool
 
-    tool = _format_tool(ScheduleCommandTool(), llm.selector_serializer)
-    assert tool.parameters["type"] == "object"
-    assert tool.parameters["required"] == ["command"]
-    assert tool.parameters["additionalProperties"] is False
-    assert tool.parameters["anyOf"] == [
-        {"type": "object", "required": ["hours"]},
-        {"type": "object", "required": ["minutes"]},
-        {"type": "object", "required": ["seconds"]},
-    ]
+    hass = HomeAssistant(str(tmp_path))
+    loader.async_setup(hass)
+    hass.config.skip_pip = True
+    try:
+        assert await async_from_config_dict({"conversation": {}}, hass) is hass
+        api = await llm.async_get_api(
+            hass,
+            llm.LLM_API_ASSIST,
+            llm.LLMContext(
+                platform="spacexsi",
+                context=None,
+                language="en",
+                assistant="conversation",
+                device_id=None,
+                agent_id="conversation.test_agent",
+            ),
+        )
+        schemas = {
+            tool.name: _format_tool(tool, api.custom_serializer).parameters
+            for tool in api.tools
+        }
+        for name, schema in schemas.items():
+            assert schema.get("type") == "object", name
+            for keyword in ("anyOf", "oneOf"):
+                for branch in schema.get(keyword, ()):
+                    assert branch.get("type") == "object", (name, keyword, branch)
+
+        schedule = schemas["intent__schedule_command"]
+        assert schedule["required"] == ["command"]
+        assert schedule["additionalProperties"] is False
+        assert {tuple(branch["required"]) for branch in schedule["anyOf"]} == {
+            ("hours",),
+            ("minutes",),
+            ("seconds",),
+        }
+    finally:
+        await hass.async_stop(force=True)
 
 
 async def test_attachment_survives_a_tool_round(tmp_path: Path) -> None:
