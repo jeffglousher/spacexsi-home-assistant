@@ -8,7 +8,7 @@ from importlib.util import find_spec
 from pathlib import Path
 from time import time
 from types import MappingProxyType
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from aiohttp import ClientSession, web
@@ -22,7 +22,7 @@ from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import CONF_LLM_HASS_API
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.exceptions import Unauthorized
+from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.helpers import entity_registry, llm
 
 
@@ -186,6 +186,109 @@ async def test_provider_tools_follow_the_agent_opt_in(installed):
         assert reply.response.as_dict()["speech"]["plain"]["speech"] == "Done"
         offered = client.async_create_response.await_args.kwargs["tools"]
         assert offered == ([BuiltinTool(name) for name in options] if enabled else [])
+
+
+async def test_rate_limit_is_actionable_in_assist_and_ai_tasks(installed):
+    """Expose a rate limit without retrying or showing the provider's payload."""
+    from custom_components.spacexsi._client import RateLimitError
+
+    hass, client, entities, _, _, entry_id = installed
+    admin = await hass.auth.async_create_user("Admin", group_ids=[GROUP_ID_ADMIN])
+    client.async_create_response = AsyncMock(
+        side_effect=RateLimitError("private provider details")
+    )
+    reply = await conversation.async_converse(
+        hass,
+        "Synthetic question",
+        None,
+        Context(user_id=admin.id),
+        language="en",
+        agent_id=entities["conversation"],
+    )
+    response = reply.response.as_dict()
+    assert response["response_type"] == "error"
+    assert "Wait before trying again" in response["speech"]["plain"]["speech"]
+    assert "private provider details" not in json.dumps(response)
+    client.async_create_response.assert_awaited_once()
+
+    client.async_generate_image = AsyncMock(side_effect=RateLimitError)
+    with pytest.raises(HomeAssistantError) as error:
+        await hass.services.async_call(
+            "ai_task",
+            "generate_image",
+            {
+                "task_name": "Test failure",
+                "instructions": "Synthetic prompt",
+                "entity_id": entities["ai_task"],
+            },
+            blocking=True,
+            return_response=True,
+        )
+    assert error.value.translation_key == "rate_limited"
+    client.async_generate_image.assert_awaited_once()
+
+    client.async_generate_video = AsyncMock(side_effect=RateLimitError)
+    with pytest.raises(HomeAssistantError) as error:
+        await hass.services.async_call(
+            "spacexsi",
+            "generate_video",
+            {"config_entry": entry_id, "prompt": "Synthetic prompt"},
+            blocking=True,
+            return_response=True,
+            context=Context(user_id=admin.id),
+        )
+    assert error.value.translation_key == "rate_limited"
+    client.async_generate_video.assert_awaited_once()
+
+
+async def test_diagnostics_include_only_supported_settings(installed):
+    """Keep credentials, instructions and titles out of exported diagnostics."""
+    from custom_components.spacexsi.diagnostics import (
+        async_get_config_entry_diagnostics,
+    )
+
+    hass, _, _, _, _, entry_id = installed
+    entry = hass.config_entries.async_get_entry(entry_id)
+    diagnostics_entry = Mock(
+        version=entry.version,
+        minor_version=entry.minor_version,
+        state=entry.state,
+        runtime_data=entry.runtime_data,
+        data=entry.data,
+        title="Private account title",
+        subentries={
+            "legacy": Mock(
+                subentry_type="conversation",
+                title="Private agent title",
+                data={
+                    "model": "test-model",
+                    "prompt": "Private instructions",
+                    CONF_LLM_HASS_API: "assist",
+                    "web_search": True,
+                },
+            ),
+            "decisions": Mock(
+                subentry_type="ai_task_data",
+                data={"model": "test-model", "enable_decisions": True},
+            ),
+        },
+    )
+    result = await async_get_config_entry_diagnostics(hass, diagnostics_entry)
+    assert result["models"] == ("test-model",)
+    assert result["subentries"] == [
+        {
+            "subentry_type": "conversation",
+            "data": {"model": "test-model", "web_search": True},
+            "llm_api_count": 1,
+        },
+        {
+            "subentry_type": "ai_task_data",
+            "data": {"model": "test-model", "enable_decisions": True},
+            "llm_api_count": 0,
+        },
+    ]
+    serialized = json.dumps(result)
+    assert "synthetic" not in serialized and "Private" not in serialized
 
 
 async def test_signed_media_action(installed):

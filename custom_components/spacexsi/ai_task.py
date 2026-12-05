@@ -19,24 +19,15 @@ from homeassistant.util import slugify
 from homeassistant.util.json import json_loads
 from probatio import to_openapi
 
-from ._client import (
-    Attachment,
-    AuthenticationError,
-    InvalidResponseError,
-    Message,
-    PermissionDeniedError,
-    ResponseFormat,
-    SpaceXAISubscriptionError,
-)
+from ._client import Attachment, Message, ResponseFormat, SpaceXAISubscriptionError
 from .const import (
     CONF_ENABLE_DECISIONS,
     CONF_IMAGE_MODEL,
     DOMAIN,
-    LOGGER,
     RECOMMENDED_IMAGE_MODEL,
 )
 from .conversation import _async_handle_chat_log, _prepare_attachments
-from .entity import async_access_token, configured_model
+from .entity import async_access_token, configured_model, translate_provider_error
 from .models import SpaceXSIConfigEntry
 
 PARALLEL_UPDATES = 0
@@ -350,28 +341,8 @@ class SpaceXSIAITaskEntity(ai_task.AITaskEntity):
         """Report one-shot request failures through Home Assistant."""
         try:
             yield
-        except AuthenticationError as err:
-            self.entry.async_start_reauth(self.hass)
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="invalid_auth",
-            ) from err
-        except InvalidResponseError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="invalid_response",
-            ) from err
-        except PermissionDeniedError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="not_entitled",
-            ) from err
         except SpaceXAISubscriptionError as err:
-            LOGGER.error("Error communicating with SpaceXSI: %s", type(err).__name__)
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="api_error",
-            ) from err
+            raise translate_provider_error(self.hass, self.entry, err) from err
 
     async def _async_prepare_image_attachments(
         self, task: ai_task.GenImageTask

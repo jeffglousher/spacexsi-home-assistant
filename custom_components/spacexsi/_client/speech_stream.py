@@ -23,6 +23,7 @@ from .const import MAX_TTS_SIZE, SPEECH_TIMEOUT, TTS_URL
 from .errors import (
     ConnectionFailureError,
     InvalidResponseError,
+    RateLimitError,
     RequestTimeoutError,
     SpaceXAISubscriptionError,
     StreamingUnavailableError,
@@ -69,6 +70,10 @@ async def async_stream_speech(
             HTTPStatus.METHOD_NOT_ALLOWED,
         ):
             raise StreamingUnavailableError from err
+        if err.status == HTTPStatus.TOO_MANY_REQUESTS:
+            raise RateLimitError from err
+        if err.status == HTTPStatus.REQUEST_TIMEOUT:
+            raise RequestTimeoutError from err
         raise ConnectionFailureError from err
     except TimeoutError as err:
         raise RequestTimeoutError from err

@@ -57,7 +57,7 @@ from .const import (
     RECOMMENDED_IMAGE_MODEL,
     RECOMMENDED_TTS_SPEED,
 )
-from .models import SpaceXSIConfigEntry, response_models
+from .models import SpaceXSIConfigEntry, response_models, token_update_lock
 
 PROVIDER_TOOL_OPTIONS = (CONF_WEB_SEARCH, CONF_X_SEARCH, CONF_CODE_INTERPRETER)
 
@@ -220,9 +220,10 @@ class SpaceXSIConfigFlow(ConfigFlow, domain=DOMAIN):
 
         if self.source == SOURCE_REAUTH:
             entry = self._get_reauth_entry()
-            result = self.async_update_and_abort(
-                entry, data_updates={"token": self._token}
-            )
+            async with token_update_lock(entry):
+                result = self.async_update_and_abort(
+                    entry, data_updates={"token": self._token}
+                )
             # Token changes alone do not trigger the subentry update listener.
             self.hass.config_entries.async_schedule_reload(entry.entry_id)
             return result

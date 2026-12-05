@@ -661,6 +661,10 @@ def _response_errors(*, streaming_request: bool = False) -> Iterator[None]:
             )
         ):
             raise StreamingUnavailableError from err
+        if err.status_code == HTTPStatus.REQUEST_TIMEOUT:
+            raise RequestTimeoutError from err
+        if err.status_code >= HTTPStatus.INTERNAL_SERVER_ERROR:
+            raise ConnectionFailureError from err
         _LOGGER.warning("Grok Responses request failed with HTTP %s", err.status_code)
         raise SpaceXAISubscriptionError from err
     except openai.OpenAIError as err:

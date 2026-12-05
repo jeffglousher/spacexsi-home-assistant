@@ -22,13 +22,11 @@ from probatio import to_openapi
 
 from ._client import (
     Attachment,
-    AuthenticationError,
     BuiltinTool,
     Completion,
     InputItem,
     InvalidResponseError,
     Message,
-    PermissionDeniedError,
     ResponseFormat,
     ResponseItem,
     ResponseTool,
@@ -43,11 +41,10 @@ from .const import (
     CONF_WEB_SEARCH,
     CONF_X_SEARCH,
     DOMAIN,
-    LOGGER,
     MAX_ATTACHMENT_SIZE,
     MAX_TOOL_ITERATIONS,
 )
-from .entity import async_access_token, configured_model
+from .entity import async_access_token, configured_model, translate_provider_error
 from .models import SpaceXSIConfigEntry
 
 PARALLEL_UPDATES = 0
@@ -420,30 +417,8 @@ async def _async_handle_chat_log(
                         agent_id, _transform_response(response, history)
                     ):
                         pass
-            except AuthenticationError as err:
-                entry.async_start_reauth(hass)
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN,
-                    translation_key="invalid_auth",
-                ) from err
-            except InvalidResponseError as err:
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN,
-                    translation_key="invalid_response",
-                ) from err
-            except PermissionDeniedError as err:
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN,
-                    translation_key="not_entitled",
-                ) from err
             except SpaceXAISubscriptionError as err:
-                LOGGER.error(
-                    "Error communicating with SpaceXSI: %s", type(err).__name__
-                )
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN,
-                    translation_key="api_error",
-                ) from err
+                raise translate_provider_error(hass, entry, err) from err
 
             _limit_replay_storage(hass)
             if not chat_log.unresponded_tool_results:

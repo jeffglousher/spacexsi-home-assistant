@@ -12,7 +12,6 @@ from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryError,
     ConfigEntryNotReady,
-    OAuth2TokenRequestError,
     OAuth2TokenRequestReauthError,
 )
 from homeassistant.helpers import config_validation as cv
@@ -32,7 +31,13 @@ from ._client import (
 )
 from ._client.const import GROK_CLI_OAUTH_CLIENT_ID
 from .const import AUTH_IMPLEMENTATION, DOMAIN
-from .models import SpaceXSIConfigEntry, SpaceXSIData, response_models
+from .entity import translate_provider_error
+from .models import (
+    SpaceXSIConfigEntry,
+    SpaceXSIData,
+    response_models,
+    token_update_lock,
+)
 from .services import async_setup_services
 
 PLATFORMS = (Platform.AI_TASK, Platform.CONVERSATION, Platform.STT, Platform.TTS)
@@ -69,7 +74,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: SpaceXSIConfigEntry) -> 
     implementation = await async_get_config_entry_implementation(hass, entry)
     oauth_session = OAuth2Session(hass, entry, implementation)
     try:
-        await oauth_session.async_ensure_token_valid()
+        async with token_update_lock(entry):
+            await oauth_session.async_ensure_token_valid()
         client = create_client(hass)
         models = response_models(
             await client.async_list_models(oauth_session.token["access_token"])
@@ -86,8 +92,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: SpaceXSIConfigEntry) -> 
             translation_domain=DOMAIN,
             translation_key="not_entitled",
         ) from err
-    except (SpaceXAISubscriptionError, OAuth2TokenRequestError, TimeoutError) as err:
-        raise ConfigEntryNotReady from err
+    except SpaceXAISubscriptionError as err:
+        failure = translate_provider_error(hass, entry, err)
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key=failure.translation_key,
+        ) from err
+    except TimeoutError as err:
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="request_timed_out",
+        ) from err
 
     entry.runtime_data = SpaceXSIData(oauth_session, client, models)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

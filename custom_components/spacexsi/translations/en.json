@@ -195,6 +195,15 @@
     "not_entitled": {
       "message": "The signed-in account cannot access the SpaceXSI subscription API. Confirm that the account has an eligible subscription."
     },
+    "provider_unavailable": {
+      "message": "Grok is temporarily unreachable. Check your internet connection and try again shortly."
+    },
+    "rate_limited": {
+      "message": "Grok is limiting requests for this account. Wait before trying again."
+    },
+    "request_timed_out": {
+      "message": "Grok took too long to respond. Try again shortly."
+    },
     "too_many_image_attachments": {
       "message": "Image editing supports up to five source images."
     },

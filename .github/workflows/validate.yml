@@ -42,6 +42,10 @@ jobs:
           "ha-ffmpeg==3.2.2"
           "mutagen==1.48.1"
           "mcp==2.3.0"
+          "coverage==7.15.4"
           "pytest==9.1.1"
           "pytest-asyncio==1.4.0"
-      - run: python -m pytest
+      - name: Run tests and report coverage
+        run: |
+          python -m coverage run --branch --source=custom_components/spacexsi -m pytest
+          python -m coverage report
