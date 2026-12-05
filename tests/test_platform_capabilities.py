@@ -21,6 +21,7 @@ from homeassistant.components.ai_task.const import DATA_PREFERENCES
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import CONF_LLM_HASS_API
 from homeassistant.core import Context, HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers import entity_registry, llm
 
@@ -148,6 +149,43 @@ async def test_preferred_task_and_admin_tool(installed):
     assert [(item["domain"], item["title"]) for item in entries] == [
         ("spacexsi", "Qualification account")
     ]
+
+
+async def test_provider_tools_follow_the_agent_opt_in(installed):
+    """Only offer provider tools enabled through agent settings."""
+    from custom_components.spacexsi._client import BuiltinTool, Completion
+
+    hass, client, entities, _, _, entry_id = installed
+    options = ("web_search", "x_search", "code_interpreter")
+    client.async_create_response = AsyncMock(return_value=Completion("Done", ()))
+    for enabled in (True, False):
+        flow = await hass.config_entries.subentries.async_init(
+            (entry_id, "conversation"),
+            context={"source": "reconfigure", "subentry_id": "conversation"},
+        )
+        assert flow["type"] is FlowResultType.FORM
+        result = await hass.config_entries.subentries.async_configure(
+            flow["flow_id"],
+            {
+                "model": "test-model",
+                CONF_LLM_HASS_API: [],
+                **dict.fromkeys(options, enabled),
+            },
+        )
+        assert result["reason"] == "reconfigure_successful"
+        await hass.async_block_till_done()
+
+        reply = await conversation.async_converse(
+            hass,
+            "Test the enabled features",
+            None,
+            Context(),
+            language="en",
+            agent_id=entities["conversation"],
+        )
+        assert reply.response.as_dict()["speech"]["plain"]["speech"] == "Done"
+        offered = client.async_create_response.await_args.kwargs["tools"]
+        assert offered == ([BuiltinTool(name) for name in options] if enabled else [])
 
 
 async def test_signed_media_action(installed):
