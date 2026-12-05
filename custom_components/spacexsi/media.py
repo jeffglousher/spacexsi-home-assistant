@@ -19,6 +19,8 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.json import JsonObjectType
 from yarl import URL
 
+from ._client import InvalidResponseError
+from ._client.client import _image_media_type
 from .const import DOMAIN, MAX_ATTACHMENT_SIZE, MAX_VIDEO_SIZE
 
 _DOWNLOAD_CHUNK_SIZE = 1024 * 1024
@@ -39,13 +41,14 @@ async def async_provider_image_url(
             translation_domain=DOMAIN,
             translation_key="invalid_media_reference",
         ) from err
-    media_type = selected_media.get("media_content_type") or media.mime_type
     if media.path is None:
         raise ServiceValidationError(
             translation_domain=DOMAIN,
             translation_key="media_not_local",
         )
-    return await hass.async_add_executor_job(_image_data_url, media.path, media_type)
+    return await hass.async_add_executor_job(
+        _image_data_url, media.path, media.mime_type
+    )
 
 
 async def async_persist_video(hass: HomeAssistant, url: str) -> JsonObjectType:
@@ -176,6 +179,9 @@ async def async_publish_media(
 
 def _image_data_url(path: Path, media_type: str) -> str:
     """Read and encode a supported local image."""
+    media_type = media_type.partition(";")[0].strip().lower()
+    if media_type == "image/jpg":
+        media_type = "image/jpeg"
     if media_type not in _IMAGE_MEDIA_TYPES or not path.is_file():
         raise ServiceValidationError(
             translation_domain=DOMAIN,
@@ -202,7 +208,13 @@ def _image_data_url(path: Path, media_type: str) -> str:
             translation_key="media_too_large",
             translation_placeholders={"max_mb": str(MAX_ATTACHMENT_SIZE // 1048576)},
         )
-    return f"data:{media_type};base64,{base64.b64encode(data).decode()}"
+    with suppress(InvalidResponseError):
+        if _image_media_type(data, None) == media_type:
+            return f"data:{media_type};base64,{base64.b64encode(data).decode()}"
+    raise ServiceValidationError(
+        translation_domain=DOMAIN,
+        translation_key="unsupported_media",
+    )
 
 
 def _open_output(path: Path) -> BinaryIO:

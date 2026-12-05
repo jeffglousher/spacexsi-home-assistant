@@ -18,7 +18,7 @@ For spoken requests, choose your speech-to-text and text-to-speech providers in 
 Open the SpaceXSI entry in **Settings → Devices & services** to add or reconfigure a conversation agent. Every agent can have its own model, instructions, and tools while sharing the same Grok account.
 
 - **No Home Assistant tools** gives Grok a conversation without device access. Clear the **AI tools** selection to use this mode.
-- **Device control** gives Grok access to the entities you exposed to Assist. Use this for a voice satellite or a shared assistant.
+- **Device control** is the suggested setting for a new agent. It gives Grok access to the entities you exposed to Assist. Use this for a voice satellite or a shared assistant.
 - **Home Assistant** gives an administrator a broader set of tools that includes reading unexposed entities and calling actions. Requests from non-admin users and voice satellites fail when this tool set is enabled. Give it to a separate agent if you need it. [Home Assistant's tool access settings](https://www.home-assistant.io/integrations/llm/)
 
 Web search, X search, and code execution are separate options. Grok runs these tools when your account and model support them.
@@ -27,7 +27,7 @@ Web search, X search, and code execution are separate options. Grok runs these t
 
 Ask follow-ups in the same Assist chat. A new chat starts with fresh context. In a script or a client that calls [`conversation.process`](https://www.home-assistant.io/actions/conversation.process/), pass the earlier result's `conversation_id` and use the same agent for each follow-up.
 
-If your model can read attachments, it can use them on follow-ups in the same chat while the agent, account, and model stay the same. SpaceXSI keeps up to 20 MiB of attachments for the active conversation. When it needs room, it drops the oldest attachments first. Reattach a file if it has dropped out of context or after restarting Home Assistant.
+If your model can read attachments, it can use them on follow-ups in the same chat while the agent, account, and model stay the same. SpaceXSI keeps up to 20 MiB of attachments per active conversation. It drops the oldest attachments when their chat runs out of room and can clear cached files from older chats to make room across conversations. Reattach a file if it has dropped out of context or after restarting Home Assistant.
 
 ## Privacy and account access
 

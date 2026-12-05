@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import probatio
 import pytest
+from aiohttp import ClientSession
 from homeassistant import loader
 from homeassistant.bootstrap import async_from_config_dict
 from homeassistant.components import ai_task, conversation, stt
@@ -19,6 +20,7 @@ from homeassistant.core import Context, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry, llm, selector
+from httpx2 import AsyncClient, MockTransport, Request, Response
 
 
 async def test_install_and_upgrade(
@@ -39,9 +41,11 @@ async def test_install_and_upgrade(
         Message,
         OAuthToken,
         ResponseItem,
+        SpaceXAISubscriptionClient,
         ToolCall,
         ToolResult,
     )
+    from custom_components.spacexsi.conversation import _REPLAY_HISTORY
     from custom_components.spacexsi.entity import configured_model
 
     hass = HomeAssistant(str(tmp_path))
@@ -242,21 +246,8 @@ async def test_install_and_upgrade(
                 Message("user", "What color?"),
             ]
             assert new_chat["input_data"][1:] == [Message("user", "What color?")]
+            assert first_turn.conversation_id in hass.data[_REPLAY_HISTORY]
 
-            image_model = "grok-imagine-image-fixture"
-            result = await hass.config_entries.subentries.async_init(
-                (entry.entry_id, "ai_task_data"),
-                context={"source": "reconfigure", "subentry_id": "test-2"},
-            )
-            assert result["type"] is FlowResultType.FORM
-            result = await hass.config_entries.subentries.async_configure(
-                result["flow_id"], {"model": "grok-fixture", "image_model": image_model}
-            )
-            assert result["reason"] == "reconfigure_successful"
-            await hass.async_block_till_done()
-            client.async_generate_image = AsyncMock(
-                return_value=GeneratedImage(b"fixture image", "image/png", image_model)
-            )
             (task_entry,) = [
                 row
                 for row in entity_registry.async_entries_for_config_entry(
@@ -264,6 +255,94 @@ async def test_install_and_upgrade(
                 )
                 if row.domain == "ai_task"
             ]
+            decisions = ai_task.AITaskEntityFeature.EVALUATE
+            assert (
+                not hass.states.get(task_entry.entity_id).attributes[
+                    "supported_features"
+                ]
+                & decisions
+            )
+            image_model = "grok-imagine-image-fixture"
+            result = await hass.config_entries.subentries.async_init(
+                (entry.entry_id, "ai_task_data"),
+                context={"source": "reconfigure", "subentry_id": "test-2"},
+            )
+            assert result["type"] is FlowResultType.FORM
+            result = await hass.config_entries.subentries.async_configure(
+                result["flow_id"],
+                {
+                    "model": "grok-fixture",
+                    "image_model": image_model,
+                    "enable_decisions": True,
+                },
+            )
+            assert result["reason"] == "reconfigure_successful"
+            await hass.async_block_till_done()
+            assert first_turn.conversation_id not in hass.data[_REPLAY_HISTORY]
+            assert (
+                hass.states.get(task_entry.entity_id).attributes["supported_features"]
+                & decisions
+            )
+
+            def respond_to_evaluation(request: Request) -> Response:
+                assert request.url.path == "/v1/responses"
+                body = json.loads(request.content)
+                assert body["tools"] == []
+                assert body["text"]["format"]["strict"] is True
+                assert body["text"]["format"]["schema"]["required"] == ["maintenance"]
+                return Response(
+                    200,
+                    json={
+                        "id": "evaluation-response",
+                        "object": "response",
+                        "created_at": 0,
+                        "status": "completed",
+                        "model": "grok-fixture",
+                        "output": [
+                            {
+                                "type": "message",
+                                "role": "assistant",
+                                "content": [
+                                    {
+                                        "type": "output_text",
+                                        "text": '{"maintenance":0.92}',
+                                    }
+                                ],
+                            }
+                        ],
+                    },
+                )
+
+            async with (
+                ClientSession() as websession,
+                AsyncClient(
+                    transport=MockTransport(respond_to_evaluation)
+                ) as transport,
+            ):
+                provider = SpaceXAISubscriptionClient(websession, transport)
+                client.async_create_response = provider.async_create_response
+                result = await hass.services.async_call(
+                    "ai_task",
+                    "evaluate",
+                    {
+                        "entity_id": task_entry.entity_id,
+                        "task_name": "Evaluate fixture",
+                        "state": "The filter is overdue for replacement.",
+                        "questions": {
+                            "maintenance": {
+                                "type": "noul",
+                                "instructions": "Is maintenance due?",
+                            }
+                        },
+                    },
+                    blocking=True,
+                    return_response=True,
+                )
+            assert result["answers"] == {"maintenance": {"type": "noul", "noul": 0.92}}
+
+            client.async_generate_image = AsyncMock(
+                return_value=GeneratedImage(b"fixture image", "image/png", image_model)
+            )
             await ai_task.async_generate_image(
                 hass,
                 task_name="Fixture",
@@ -439,7 +518,7 @@ async def test_attachment_survives_a_tool_round(tmp_path: Path) -> None:
     path = tmp_path / "fixture.pdf"
     payload = b"%PDF-fixture"
     path.write_bytes(payload)
-    attachment = Attachment("fixture", "application/pdf", path)
+    attachment = Attachment("fixture", "APPLICATION/PDF; charset=binary", path)
     current = conversation.UserContent("Read this file", attachments=[attachment])
     tool_result = conversation.ToolResultContent(
         agent_id="conversation.grok",
@@ -455,6 +534,7 @@ async def test_attachment_survives_a_tool_round(tmp_path: Path) -> None:
         messages = _convert_content([current, tool_result], history)
         assert len(messages) == 2
         assert isinstance(messages[0], Message)
+        assert messages[0].attachments[0].media_type == "application/pdf"
         assert messages[0].attachments[0].data == payload
         assert isinstance(messages[1], ToolResult)
         assert json.loads(messages[1].output) == {"data": {}, "error": True}

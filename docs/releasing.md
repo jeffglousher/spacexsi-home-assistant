@@ -22,4 +22,4 @@ See the Home Assistant guides for [publishing an integration](https://contributo
 
 ## Submit to the catalog
 
-Add `jeffglousher/spacexsi-home-assistant` in alphabetical order in the `integration` file of a branch in your own fork of [`hacs/default`](https://github.com/hacs/default). Open the pull request from that fork and complete its template with the published release link and passing HACS and hassfest links. The checks and release come from the SpaceXSI repository. The catalog entry itself just points to it. Follow the [catalog submission guide](https://contributors.home-assistant.io/marketplace/guides/catalog/).
+In your personal fork of [`hacs/default`](https://github.com/hacs/default), create a branch from `master`. Add `jeffglousher/spacexsi-home-assistant` to the `integration` file in case-insensitive alphabetical order. Open the pull request from that branch and complete its template with the published release link and passing HACS and hassfest links. Leave reviewer selection to the catalog maintainers. Follow the [catalog submission guide](https://contributors.home-assistant.io/marketplace/guides/catalog/).

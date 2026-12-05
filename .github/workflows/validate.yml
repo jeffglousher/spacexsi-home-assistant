@@ -3,6 +3,8 @@ name: Validate
 on:
   push:
   pull_request:
+  schedule:
+    - cron: "17 3 * * 1"
   workflow_dispatch:
 
 permissions:
@@ -23,6 +25,7 @@ jobs:
           category: integration
           comment: false
   client-tests:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6

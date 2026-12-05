@@ -24,6 +24,7 @@ MAX_ATTACHMENT_SIZE = 20 * 1024 * 1024
 MAX_VIDEO_SIZE = 100 * 1024 * 1024
 
 CONF_CODE_INTERPRETER = "code_interpreter"
+CONF_ENABLE_DECISIONS = "enable_decisions"
 CONF_IMAGE_MODEL = "image_model"
 CONF_TTS_SPEED = "tts_speed"
 CONF_WEB_SEARCH = "web_search"

@@ -43,6 +43,7 @@ from ._client import (
 from .const import (
     AUTH_IMPLEMENTATION,
     CONF_CODE_INTERPRETER,
+    CONF_ENABLE_DECISIONS,
     CONF_IMAGE_MODEL,
     CONF_TTS_SPEED,
     CONF_WEB_SEARCH,
@@ -409,6 +410,13 @@ class SpaceXSIEntitySubentryFlow(ConfigSubentryFlow):
                 SelectOptionDict(label=api.name, value=api.id)
                 for api in llm.async_get_apis(self.hass)
             ]
+            registered_api_ids = {option["value"] for option in hass_apis}
+            if selected_apis := self.options.get(CONF_LLM_HASS_API):
+                if isinstance(selected_apis, str):
+                    selected_apis = [selected_apis]
+                self.options[CONF_LLM_HASS_API] = [
+                    api_id for api_id in selected_apis if api_id in registered_api_ids
+                ]
             schema = _conversation_schema(entry.runtime_data.models, hass_apis)
             default_name = DEFAULT_CONVERSATION_NAME
         else:
@@ -424,6 +432,11 @@ class SpaceXSIEntitySubentryFlow(ConfigSubentryFlow):
                     vol.Optional(
                         CONF_IMAGE_MODEL, default=RECOMMENDED_IMAGE_MODEL
                     ): vol.All(str, vol.Strip, vol.Length(min=1)),
+                    **(
+                        {vol.Optional(CONF_ENABLE_DECISIONS, default=False): bool}
+                        if not self._is_new
+                        else {}
+                    ),
                 }
             )
             default_name = DEFAULT_AI_TASK_NAME

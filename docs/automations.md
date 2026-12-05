@@ -1,6 +1,6 @@
 # AI tasks and media in Home Assistant
 
-In **Settings → System → AI**, choose **Grok AI Task** under **Data generation tasks** or **Image generation tasks** to use it by default. You can also select a SpaceXSI AI Task entity directly in an action. Add or reconfigure AI Task entities under **Settings → Devices & services → SpaceXSI** to choose models for different jobs.
+In **Settings → System → AI**, choose which AI Task entity Home Assistant should use for **Data generation tasks** and **Image generation tasks**. Each setting has its own default. In **Generate data** or **Generate image**, selecting a specific entity overrides the default for that action. Add or reconfigure AI Task entities under **Settings → Devices & services → SpaceXSI** to choose models for different jobs. **Decisions** has [its own opt-in and default](#evaluate-information-for-a-decision).
 
 ## Use generated text in a script
 
@@ -29,9 +29,11 @@ Use **Generate image** (`ai_task.generate_image`) with a prompt. To edit existin
 
 ## Evaluate information for a decision
 
-Decisions support is experimental. Select a SpaceXSI AI Task entity in **Evaluate** (`ai_task.evaluate`) or choose it as the preferred entity under **Settings → System → AI → Decisions**. Give it state as text or structured data, attachments, or both. Use a model with structured output support and, for JPEG, PNG, or PDF attachments, support for that file type. The combined attachment limit is 20 MiB.
+Decisions support is experimental and starts off. Go to **Settings → Devices & services → SpaceXSI**, select **Reconfigure AI task**, and turn on **Enable experimental Decisions**. Then select that entity in **Evaluate** (`ai_task.evaluate`) or choose it as the default under **Settings → System → AI → Decisions**.
 
-Grok returns estimates for yes/no, choice, and score questions. A choice uses the most likely option. A score is the expected position on the ordered scale you supplied, starting at zero. The action fails if the model cannot answer from the evidence or produces invalid results. Treat probabilities as uncalibrated estimates and use a deterministic check or human review before a consequential action.
+Give the action state as text or structured data, attachments, or both. Use a model with structured output support and, for JPEG, PNG, or PDF attachments, support for that file type. The combined attachment limit is 20 MiB.
+
+Grok returns estimates for yes/no, choice, and score questions. A choice uses the most likely option. A score is the expected position on the ordered scale you supplied, starting at zero. The action fails if the model cannot answer from the evidence, if options tie for first place, or if the results are invalid. Treat probabilities as uncalibrated estimates and use a deterministic check or human review before a consequential action.
 
 This action asks whether a status report mentions a maintenance issue. Inspect it in **Settings → Tools → Actions** first, then use `{{ evaluation.answers.maintenance.noul }}` in a script or automation to read the estimated probability of yes. [Evaluate action reference](https://www.home-assistant.io/actions/ai_task.evaluate/)
 

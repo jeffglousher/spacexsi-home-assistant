@@ -21,8 +21,8 @@ Use this path if you manage the integration files yourself. A manual install nee
 
 ## Update or recover an existing install
 
-- **Marketplace install:** Open **Settings → Updates**, read the release notes, and install the update. Restart Home Assistant to load it.
+- **Marketplace install:** Open **Settings → Updates**, read the release notes, and install the update. Open the restart repair under **Settings → System → Repairs** to restart Home Assistant and load the update.
 - **Manual install:** Save a copy of the existing `spacexsi` directory outside `custom_components`. Replace the whole directory with the newer release and restart Home Assistant. A wholesale replacement avoids leaving old Python modules behind.
 - **Recover a manual install:** Restore the saved directory to `custom_components/spacexsi` and restart Home Assistant. Follow the release notes if the newer version changed the stored configuration format.
 
-Keep the existing SpaceXSI integration entry when updating the files so Home Assistant can reuse the account and agent settings. For account errors and uninstall steps, see [Troubleshooting](troubleshooting.md).
+Keep the existing SpaceXSI integration entry when updating the files so Home Assistant can reuse the account and agent settings. After restarting, select your assistant in Assist and try a typed request, then a spoken one. Check **Settings → Voice assistants** for the selected agent and speech providers if either request fails. See [Troubleshooting](troubleshooting.md) for account errors and uninstall steps.

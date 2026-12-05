@@ -3,7 +3,7 @@
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from json import JSONDecodeError, loads
-from math import fsum, isclose
+from math import fsum
 from typing import Any, override
 
 from homeassistant.components import ai_task, conversation
@@ -28,7 +28,13 @@ from ._client import (
     ResponseFormat,
     SpaceXAISubscriptionError,
 )
-from .const import CONF_IMAGE_MODEL, DOMAIN, LOGGER, RECOMMENDED_IMAGE_MODEL
+from .const import (
+    CONF_ENABLE_DECISIONS,
+    CONF_IMAGE_MODEL,
+    DOMAIN,
+    LOGGER,
+    RECOMMENDED_IMAGE_MODEL,
+)
 from .conversation import _async_handle_chat_log, _prepare_attachments
 from .entity import async_access_token, configured_model
 from .models import SpaceXSIConfigEntry
@@ -140,16 +146,16 @@ def _probability(value: object) -> float:
 
 
 def _distribution_total(probabilities: Iterable[float]) -> float:
-    """Reject distributions that do not sum to one."""
+    """Allow one percentage point of rounding in an otherwise valid distribution."""
     total = fsum(probabilities)
-    if not isclose(total, 1.0, rel_tol=1e-6):
+    if not 0.99 <= total <= 1.01:
         raise ValueError("Invalid evaluation distribution")
     return total
 
 
 def _evaluation_answer(
     question: ai_task.EvaluationQuestion, value: Any
-) -> ai_task.EvaluationAnswer:
+) -> ai_task.EvaluationAnswer | None:
     """Validate an answer and derive the selected choice or expected score."""
     if question["type"] == "noul":
         return ai_task.NoulAnswer(noul=_probability(value))
@@ -158,18 +164,23 @@ def _evaluation_answer(
         if not isinstance(value, dict) or value.keys() != criteria.keys():
             raise ValueError("Invalid evaluation options")
         probabilities = {key: _probability(value[key]) for key in criteria}
-        _distribution_total(probabilities.values())
+        total = _distribution_total(probabilities.values())
+        choice = max(probabilities, key=probabilities.__getitem__)
+        if list(probabilities.values()).count(probabilities[choice]) > 1:
+            return None
         return ai_task.ChoiceAnswer(
-            choice=max(probabilities, key=probabilities.__getitem__),
-            probabilities=probabilities,
+            choice=choice,
+            probabilities={
+                key: probability / total for key, probability in probabilities.items()
+            },
         )
     if not isinstance(value, list) or len(value) != len(question["criteria"]):
         raise ValueError("Invalid evaluation levels")
     levels = [_probability(probability) for probability in value]
     total = _distribution_total(levels)
+    levels = [probability / total for probability in levels]
     return ai_task.ScoreAnswer(
-        score=fsum(index * probability for index, probability in enumerate(levels))
-        / total,
+        score=fsum(index * probability for index, probability in enumerate(levels)),
         probabilities=levels,
     )
 
@@ -182,20 +193,22 @@ def _parse_evaluation(
         data = loads(text, object_pairs_hook=_unique_fields)
         if not isinstance(data, dict) or data.keys() != questions.keys():
             raise ValueError("Evaluation returned unexpected question IDs")
-        if any(value is None for value in data.values()):
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="evaluation_inconclusive",
-            )
         answers = {
-            key: _evaluation_answer(question, data[key])
+            key: answer
             for key, question in questions.items()
+            if data[key] is not None
+            and (answer := _evaluation_answer(question, data[key])) is not None
         }
     except (RecursionError, ValueError) as err:
         raise HomeAssistantError(
             translation_domain=DOMAIN,
             translation_key="invalid_structured_response",
         ) from err
+    if answers.keys() != questions.keys():
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="evaluation_inconclusive",
+        )
     return ai_task.EvaluationTaskResult(answers=answers)
 
 
@@ -223,13 +236,14 @@ class SpaceXSIAITaskEntity(ai_task.AITaskEntity):
         ai_task.AITaskEntityFeature.GENERATE_DATA
         | ai_task.AITaskEntityFeature.GENERATE_IMAGE
         | ai_task.AITaskEntityFeature.SUPPORT_ATTACHMENTS
-        | ai_task.AITaskEntityFeature.EVALUATE
     )
 
     def __init__(self, entry: SpaceXSIConfigEntry, subentry: ConfigSubentry) -> None:
         """Initialize the AI Task entity."""
         self.entry = entry
         self.subentry = subentry
+        if subentry.data.get(CONF_ENABLE_DECISIONS) is True:
+            self._attr_supported_features |= ai_task.AITaskEntityFeature.EVALUATE
         self._attr_unique_id = subentry.subentry_id
         self._attr_device_info = dr.DeviceInfo(
             identifiers={(DOMAIN, subentry.subentry_id)},
@@ -283,10 +297,13 @@ class SpaceXSIAITaskEntity(ai_task.AITaskEntity):
                 access_token,
                 model=model,
                 input_data=[
-                    Message("developer", _EVALUATION_INSTRUCTIONS),
+                    Message(
+                        "developer",
+                        f"{_EVALUATION_INSTRUCTIONS}\n\n{json_dumps(task.questions)}",
+                    ),
                     Message(
                         "user",
-                        json_dumps({"state": task.state, "questions": task.questions}),
+                        json_dumps({"state": task.state}),
                         attachments,
                     ),
                 ],

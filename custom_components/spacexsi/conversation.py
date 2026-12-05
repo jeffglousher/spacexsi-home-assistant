@@ -10,7 +10,7 @@ from uuid import uuid4
 from homeassistant.components import conversation
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.const import CONF_LLM_HASS_API, CONF_MODEL, CONF_PROMPT, MATCH_ALL
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import chat_session, llm
 from homeassistant.helpers import device_registry as dr
@@ -226,6 +226,7 @@ def _prepare_attachments(files: list[tuple[Path, str]]) -> tuple[Attachment, ...
     attachments: list[Attachment] = []
     total_size = 0
     for path, media_type in files:
+        media_type = media_type.partition(";")[0].strip().lower()
         if media_type == "image/jpg":
             media_type = "image/jpeg"
         if media_type not in ("image/jpeg", "image/png", "application/pdf"):
@@ -376,6 +377,15 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up SpaceXSI conversation entities."""
+
+    @callback
+    def clear_replay_history() -> None:
+        histories = hass.data.get(_REPLAY_HISTORY, {})
+        for conversation_id, history in list(histories.items()):
+            if history.scope[0] == config_entry.entry_id:
+                del histories[conversation_id]
+
+    config_entry.async_on_unload(clear_replay_history)
     for subentry in config_entry.subentries.values():
         if subentry.subentry_type != "conversation":
             continue

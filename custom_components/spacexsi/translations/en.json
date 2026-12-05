@@ -63,11 +63,13 @@
       "step": {
         "init": {
           "data": {
+            "enable_decisions": "Enable experimental Decisions",
             "image_model": "Image model",
             "model": "Model",
             "name": "Name"
           },
           "data_description": {
+            "enable_decisions": "Use Grok’s probability estimates for Home Assistant evaluation tasks.",
             "image_model": "The Grok Imagine model used to generate and edit images.",
             "model": "The Grok model used for data generation."
           }
