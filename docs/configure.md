@@ -1,0 +1,38 @@
+# Configure SpaceXSI
+
+## Sign in
+
+1. Open **Settings → Devices & services → Add integration** and select **SpaceXSI**.
+2. Open **Grok sign-in page** in a browser. You can open it on a different device. Enter the code displayed in Home Assistant if the page has not filled it in.
+3. Approve the request with your Grok subscription account and return to Home Assistant. It continues once Grok confirms access. Device-code setup needs only your Grok sign-in.
+4. Pick a model, review **Instructions** and **AI tools**, and submit. Home Assistant adds a conversation agent, an AI Task entity, and speech-to-text and text-to-speech entities under your SpaceXSI account.
+
+## Choose an assistant and speech providers
+
+In **Settings → Voice assistants**, add or edit an assistant and select the SpaceXSI conversation agent. In Assist, select that assistant and try a typed question. To test **Device control**, try asking for the state of one [exposed entity](https://www.home-assistant.io/voice_control/voice_remote_expose_devices/).
+
+For spoken requests, choose your speech-to-text and text-to-speech providers in the assistant. You can use the Grok speech entities or keep your existing providers. Select a language they both support. Choose a voice in the assistant's text-to-speech settings and adjust speaking speed by reconfiguring the SpaceXSI text-to-speech entity. The buffered voice path plays speech after the response is complete.
+
+## Give agents access to tools
+
+Open the SpaceXSI entry in **Settings → Devices & services** to add or reconfigure a conversation agent. Every agent can have its own model, instructions, and tools while sharing the same Grok account.
+
+- **No Home Assistant tools** gives Grok a conversation without device access. Clear the **AI tools** selection to use this mode.
+- **Device control** gives Grok access to the entities you exposed to Assist. Use this for a voice satellite or a shared assistant.
+- **Home Assistant** gives an administrator a broader set of tools that includes reading unexposed entities and calling actions. Requests from non-admin users and voice satellites fail when this tool set is enabled. Give it to a separate agent if you need it. [Home Assistant's tool access settings](https://www.home-assistant.io/integrations/llm/)
+
+Web search, X search, and code execution are separate options. Grok runs these tools when your account and model support them.
+
+## Continue a conversation
+
+Ask follow-ups in the same Assist chat. A new chat starts with fresh context. In a script or a client that calls [`conversation.process`](https://www.home-assistant.io/actions/conversation.process/), pass the earlier result's `conversation_id` and use the same agent for each follow-up.
+
+If your model can read attachments, it can use them on follow-ups in the same chat while the agent, account, and model stay the same. SpaceXSI keeps up to 20 MiB of attachments for the active conversation. When it needs room, it drops the oldest attachments first. Reattach a file if it has dropped out of context or after restarting Home Assistant.
+
+## Privacy and account access
+
+Home Assistant stores the OAuth tokens for the account. The integration entry uses the account name or email as its title. Sign-in uses the Grok Build public OAuth client and grants profile and email access, token refresh, Grok CLI and API access, and read and write access to Grok conversations and workspaces. SpaceXSI fetches the account's available model list at setup and when the integration loads.
+
+Home Assistant keeps the active chat history. SpaceXSI sends relevant messages, instructions, and tool results to the Grok subscription proxy and requests `store: false` through the Responses API. Follow-ups can resend earlier attachments and encrypted reasoning in that chat. SpaceXSI keeps those items in memory for the session. The provider's [terms](https://x.ai/legal/terms-of-service) and [privacy policy](https://x.ai/legal/privacy-policy) govern how it handles requests.
+
+Speech and generated-media requests send inputs to `api.x.ai` with the account's authorization. Setting SpaceXSI as your preferred data task also lets Home Assistant's **Suggest** feature send automation YAML and other relevant context when you use it. Choose carefully which entity states, instructions, and files you send.

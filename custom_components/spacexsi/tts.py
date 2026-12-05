@@ -21,6 +21,7 @@ from ._client import (
     PermissionDeniedError,
     SpaceXAISubscriptionError,
 )
+from ._client.const import TTS_MAX_TEXT_LENGTH
 from .const import CONF_TTS_SPEED, DOMAIN, RECOMMENDED_TTS_SPEED
 from .entity import SpaceXSISpeechEntity
 from .models import SpaceXSIConfigEntry
@@ -106,12 +107,12 @@ class SpaceXSITtsEntity(TextToSpeechEntity, SpaceXSISpeechEntity):
     _attr_default_language = "en"
     _attr_has_entity_name = False
     _attr_supported_languages = SUPPORTED_LANGUAGES
-    _attr_supported_options = [ATTR_VOICE]
 
     def __init__(self, entry: SpaceXSIConfigEntry, subentry: ConfigSubentry) -> None:
         """Initialize the text-to-speech entity."""
         super().__init__(entry, subentry, "Text to Speech")
         self._attr_name = subentry.title
+        self._attr_supported_options = [ATTR_VOICE]
 
     @callback
     @override
@@ -123,20 +124,32 @@ class SpaceXSITtsEntity(TextToSpeechEntity, SpaceXSISpeechEntity):
     @override
     def default_options(self) -> Mapping[str, Any]:
         """Return default text-to-speech options."""
-        return {ATTR_VOICE: "eve"}
+        # Home Assistant hashes these options when it caches rendered speech.
+        return {
+            ATTR_VOICE: "eve",
+            CONF_TTS_SPEED: self.subentry.data.get(
+                CONF_TTS_SPEED, RECOMMENDED_TTS_SPEED
+            ),
+        }
 
     @override
     async def async_get_tts_audio(
         self, message: str, language: str, options: dict[str, Any]
     ) -> TtsAudioType:
         """Generate speech audio."""
+        if not message.strip() or len(message) > TTS_MAX_TEXT_LENGTH:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_speech_text",
+                translation_placeholders={"limit": str(TTS_MAX_TEXT_LENGTH)},
+            )
         try:
             audio = await self.entry.runtime_data.client.async_synthesize_speech(
                 await self._async_access_token(),
                 text=message,
                 voice_id=options.get(ATTR_VOICE, "eve"),
                 language=language,
-                speed=self.subentry.data.get(CONF_TTS_SPEED, RECOMMENDED_TTS_SPEED),
+                speed=options.get(CONF_TTS_SPEED, self.default_options[CONF_TTS_SPEED]),
             )
         except AuthenticationError as err:
             self.entry.async_start_reauth(self.hass)

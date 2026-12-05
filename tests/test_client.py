@@ -2042,8 +2042,13 @@ def wire_requests() -> list[dict[str, Any]]:
 
 
 @pytest.fixture
+def wire_status() -> str:
+    return "completed"
+
+
+@pytest.fixture
 async def wire_client(
-    wire_output: object, wire_requests: list[dict[str, Any]]
+    wire_output: object, wire_requests: list[dict[str, Any]], wire_status: str
 ) -> AsyncGenerator[SpaceXAISubscriptionClient]:
     """Use the real SDK to decode synthetic HTTP responses."""
 
@@ -2057,7 +2062,7 @@ async def wire_client(
                 "id": "response-1",
                 "object": "response",
                 "created_at": 0,
-                "status": "completed",
+                "status": wire_status,
                 "model": "grok-4.6",
                 "output": wire_output,
             },
@@ -2181,6 +2186,60 @@ async def test_completion_rejects_invalid_wire_response(
             model="grok-4.6",
             input_data=[Message("user", "Hello")],
             tools=tools,
+        )
+
+
+@pytest.mark.parametrize(
+    ("wire_status", "wire_output"),
+    [
+        (
+            "incomplete",
+            [
+                {
+                    "type": "function_call",
+                    "call_id": "tool-1",
+                    "name": "read",
+                    "arguments": "{}",
+                }
+            ],
+        ),
+        (
+            "completed",
+            [
+                {
+                    "type": "function_call",
+                    "status": "incomplete",
+                    "call_id": "tool-1",
+                    "name": "read",
+                    "arguments": "{}",
+                }
+            ],
+        ),
+        (
+            "completed",
+            [
+                {
+                    "type": "function_call",
+                    "call_id": "tool-1",
+                    "name": "read",
+                    "arguments": "{}",
+                }
+            ]
+            * 2,
+        ),
+    ],
+    ids=["incomplete-response", "incomplete-function", "duplicate-call-id"],
+)
+async def test_incomplete_or_ambiguous_calls_are_never_dispatched(
+    wire_client: SpaceXAISubscriptionClient,
+) -> None:
+    """Reject unusable calls even if their names and arguments are valid."""
+    with pytest.raises(InvalidResponseError):
+        await wire_client.async_create_response(
+            "access-token",
+            model="grok-4.6",
+            input_data=[Message("user", "Read state")],
+            tools=[Tool("read", None, {})],
         )
 
 

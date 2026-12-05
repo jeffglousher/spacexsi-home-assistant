@@ -1,20 +1,22 @@
 """Conversation support for SpaceXSI."""
 
 from collections.abc import AsyncGenerator, Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from hashlib import sha256
 from pathlib import Path
 from typing import Any, Literal, override
+from uuid import uuid4
 
 from homeassistant.components import conversation
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.const import CONF_LLM_HASS_API, CONF_MODEL, CONF_PROMPT, MATCH_ALL
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import chat_session, llm
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers import llm
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.json import json_dumps
+from homeassistant.helpers.json import json_bytes, json_dumps
+from homeassistant.util.hass_dict import HassKey
 from probatio import to_openapi
 
 from ._client import (
@@ -47,14 +49,90 @@ from .entity import async_access_token, configured_model
 from .models import SpaceXSIConfigEntry
 
 PARALLEL_UPDATES = 0
+_MAX_RESPONSE_HISTORY_BYTES = 8 * 1024 * 1024
+_MAX_REPLAY_BYTES = 64 * 1024 * 1024
 
 
-@dataclass(frozen=True, slots=True)
-class _NativeResponse:
-    """Provider items scoped to the agent, account entry and model that made them."""
+@dataclass(slots=True)
+class _ReplayHistory:
+    """Provider replay data kept outside Home Assistant's exported traces."""
 
     scope: tuple[str, str, str]
-    items: tuple[ResponseItem, ...]
+    responses: dict[str, tuple[tuple[ResponseItem, ...], int]] = field(
+        default_factory=dict
+    )
+    attachments: dict[
+        int, tuple[conversation.UserContent, tuple[Attachment, ...], int]
+    ] = field(default_factory=dict)
+    response_bytes: int = 0
+    attachment_bytes: int = 0
+
+    @property
+    def retained_bytes(self) -> int:
+        """Return the buffered provider and attachment payload size."""
+        return self.response_bytes + self.attachment_bytes
+
+    def save_response(self, items: tuple[ResponseItem, ...]) -> str | None:
+        """Store response items without putting them in the traceable chat log."""
+        size = sum(len(json_bytes(item.data)) for item in items)
+        if not size or size > _MAX_RESPONSE_HISTORY_BYTES:
+            return None
+        while self.response_bytes + size > _MAX_RESPONSE_HISTORY_BYTES:
+            _, evicted_size = self.responses.pop(next(iter(self.responses)))
+            self.response_bytes -= evicted_size
+        key = uuid4().hex
+        self.responses[key] = items, size
+        self.response_bytes += size
+        return key
+
+    def save_attachments(
+        self, turn: conversation.UserContent, attachments: tuple[Attachment, ...]
+    ) -> None:
+        """Keep recent attachments within the existing total request size limit."""
+        size = sum(len(item.data) for item in attachments)
+        if size > MAX_ATTACHMENT_SIZE:
+            return
+        while self.attachment_bytes + size > MAX_ATTACHMENT_SIZE:
+            _, _, evicted_size = self.attachments.pop(next(iter(self.attachments)))
+            self.attachment_bytes -= evicted_size
+        self.attachments[id(turn)] = turn, attachments, size
+        self.attachment_bytes += size
+
+
+_REPLAY_HISTORY: HassKey[dict[str, _ReplayHistory]] = HassKey(
+    f"{DOMAIN}_replay_history"
+)
+
+
+def _replay_history(
+    chat_log: conversation.ChatLog, scope: tuple[str, str, str]
+) -> _ReplayHistory:
+    """Tie replay storage to the authenticated Home Assistant chat session."""
+    session = chat_session.current_session.get()
+    if session is None or session.conversation_id != chat_log.conversation_id:
+        return _ReplayHistory(scope)
+    histories = chat_log.hass.data.setdefault(_REPLAY_HISTORY, {})
+    conversation_id = session.conversation_id
+    if (previous := histories.pop(conversation_id, None)) is None:
+        session.async_on_cleanup(lambda: histories.pop(conversation_id, None))
+    history = (
+        previous if previous and previous.scope == scope else _ReplayHistory(scope)
+    )
+    histories[conversation_id] = history
+    return history
+
+
+def _limit_replay_storage(hass: HomeAssistant, active: _ReplayHistory) -> None:
+    """Evict the least recently used chats when retained payloads reach the budget."""
+    histories = hass.data.get(_REPLAY_HISTORY, {})
+    total = sum(history.retained_bytes for history in histories.values())
+    for conversation_id, history in histories.items():
+        if total <= _MAX_REPLAY_BYTES:
+            break
+        if history is not active and history.retained_bytes:
+            total -= history.retained_bytes
+            # An in-flight turn may still have a reference to its snapshot.
+            histories[conversation_id] = _ReplayHistory(history.scope)
 
 
 def _format_tool(
@@ -74,9 +152,7 @@ def _format_tool(
 
 def _convert_content(
     chat_content: Iterable[conversation.Content],
-    attached_turn: tuple[conversation.UserContent, tuple[Attachment, ...]]
-    | None = None,
-    scope: tuple[str, str, str] | None = None,
+    history: _ReplayHistory,
 ) -> list[InputItem]:
     """Convert Home Assistant chat content to client input."""
     messages: list[InputItem] = []
@@ -93,12 +169,12 @@ def _convert_content(
             continue
         if (
             isinstance(content, conversation.AssistantContent)
-            and isinstance(content.native, _NativeResponse)
-            and content.native.scope == scope
+            and isinstance(content.native, str)
+            and (response := history.responses.get(content.native)) is not None
         ):
-            messages.extend(content.native.items)
+            messages.extend(response[0])
             continue
-        if attached_turn is not None and content is attached_turn[0]:
+        if (attached_turn := history.attachments.get(id(content))) is not None:
             messages.append(Message("user", content.content, attached_turn[1]))
         elif content.content:
             role: Literal["user", "assistant", "system", "developer"] = content.role
@@ -118,8 +194,10 @@ def _convert_content(
 
 
 async def _async_prepare_attached_turn(
-    hass: HomeAssistant, chat_content: Sequence[conversation.Content]
-) -> tuple[conversation.UserContent, tuple[Attachment, ...]] | None:
+    hass: HomeAssistant,
+    chat_content: Sequence[conversation.Content],
+    history: _ReplayHistory,
+) -> None:
     """Load attachments for the current user turn once."""
     latest_user = next(
         (
@@ -129,14 +207,18 @@ async def _async_prepare_attached_turn(
         ),
         None,
     )
-    if latest_user is None or not (attachments := latest_user.attachments):
-        return None
+    if (
+        latest_user is None
+        or id(latest_user) in history.attachments
+        or not (attachments := latest_user.attachments)
+    ):
+        return
 
     prepared = await hass.async_add_executor_job(
         _prepare_attachments,
         [(item.path, item.mime_type) for item in attachments],
     )
-    return latest_user, prepared
+    history.save_attachments(latest_user, prepared)
 
 
 def _prepare_attachments(files: list[tuple[Path, str]]) -> tuple[Attachment, ...]:
@@ -202,7 +284,7 @@ def _tool_input(tool_call: ToolCall) -> llm.ToolInput:
 
 async def _transform_response(
     response: Completion,
-    scope: tuple[str, str, str],
+    history: _ReplayHistory,
 ) -> AsyncGenerator[conversation.AssistantContentDeltaDict]:
     """Transform a client response to Home Assistant content."""
     tool_calls = [_tool_input(item) for item in response.tool_calls]
@@ -210,7 +292,7 @@ async def _transform_response(
         "role": "assistant",
         "content": response.text or None,
         "tool_calls": tool_calls or None,
-        "native": _NativeResponse(scope, response.output) if response.output else None,
+        "native": history.save_response(response.output),
     }
 
 
@@ -230,7 +312,9 @@ async def _async_handle_chat_log(
     cache_key = sha256(
         json_dumps((*scope, chat_log.conversation_id)).encode()
     ).hexdigest()
-    attached_turn = await _async_prepare_attached_turn(hass, chat_log.content)
+    history = _replay_history(chat_log, scope)
+    await _async_prepare_attached_turn(hass, chat_log.content, history)
+    _limit_replay_storage(hass, history)
     tools: list[ResponseTool] = []
     if chat_log.llm_api:
         tools = [
@@ -244,7 +328,7 @@ async def _async_handle_chat_log(
             response = await entry.runtime_data.client.async_create_response(
                 await async_access_token(hass, entry),
                 model=model,
-                input_data=_convert_content(chat_log.content, attached_turn, scope),
+                input_data=_convert_content(chat_log.content, history),
                 tools=tools,
                 response_format=response_format,
                 prompt_cache_key=cache_key,
@@ -273,9 +357,10 @@ async def _async_handle_chat_log(
             ) from err
 
         async for _content in chat_log.async_add_delta_content_stream(
-            agent_id, _transform_response(response, scope)
+            agent_id, _transform_response(response, history)
         ):
             pass
+        _limit_replay_storage(hass, history)
         if not chat_log.unresponded_tool_results:
             return response
 

@@ -203,6 +203,7 @@ async def test_install_and_upgrade(
                 side_effect=[
                     Completion("Got it", (), (reasoning,)),
                     Completion("Blue", ()),
+                    Completion("New chat", ()),
                 ]
             )
             first_turn = await conversation.async_converse(
@@ -222,15 +223,25 @@ async def test_install_and_upgrade(
                 language="en",
                 agent_id=agent_entry.entity_id,
             )
-            first, next_turn = (
+            await conversation.async_converse(
+                hass,
+                "What color?",
+                None,
+                Context(),
+                language="en",
+                agent_id=agent_entry.entity_id,
+            )
+            first, next_turn, new_chat = (
                 call.kwargs for call in client.async_create_response.await_args_list
             )
             assert first["prompt_cache_key"] == next_turn["prompt_cache_key"]
+            assert first["prompt_cache_key"] != new_chat["prompt_cache_key"]
             assert next_turn["input_data"][1:] == [
                 Message("user", "Remember blue."),
                 reasoning,
                 Message("user", "What color?"),
             ]
+            assert new_chat["input_data"][1:] == [Message("user", "What color?")]
 
             image_model = "grok-imagine-image-fixture"
             result = await hass.config_entries.subentries.async_init(
@@ -417,18 +428,18 @@ def test_speech_format_matches_codec(
 
 
 async def test_attachment_survives_a_tool_round(tmp_path: Path) -> None:
-    """Reuse current attachment bytes across requests and omit older attachments."""
+    """Keep the exact uploaded attachment across requests in the same chat."""
     from custom_components.spacexsi._client import Message, ToolResult
     from custom_components.spacexsi.conversation import (
         _async_prepare_attached_turn,
         _convert_content,
+        _ReplayHistory,
     )
 
     path = tmp_path / "fixture.pdf"
     payload = b"%PDF-fixture"
     path.write_bytes(payload)
     attachment = Attachment("fixture", "application/pdf", path)
-    older = conversation.UserContent("", attachments=[attachment])
     current = conversation.UserContent("Read this file", attachments=[attachment])
     tool_result = conversation.ToolResultContent(
         agent_id="conversation.grok",
@@ -437,53 +448,102 @@ async def test_attachment_survives_a_tool_round(tmp_path: Path) -> None:
         result=llm.ToolResult(data={}, error=True),
     )
     hass = HomeAssistant(str(tmp_path))
+    history = _ReplayHistory(("account", "conversation.grok", "grok-fixture"))
     try:
-        attached_turn = await _async_prepare_attached_turn(hass, [older, current])
+        await _async_prepare_attached_turn(hass, [current], history)
         path.unlink()
-        messages = _convert_content([older, current, tool_result], attached_turn)
+        messages = _convert_content([current, tool_result], history)
         assert len(messages) == 2
         assert isinstance(messages[0], Message)
         assert messages[0].attachments[0].data == payload
         assert isinstance(messages[1], ToolResult)
         assert json.loads(messages[1].output) == {"data": {}, "error": True}
 
-        next_turn = [older, current, conversation.UserContent("New question")]
-        assert await _async_prepare_attached_turn(hass, next_turn) is None
-        assert _convert_content(next_turn) == [
-            Message("user", "Read this file"),
+        next_turn = [current, conversation.UserContent("New question")]
+        await _async_prepare_attached_turn(hass, next_turn, history)
+        assert _convert_content(next_turn, history) == [
+            messages[0],
             Message("user", "New question"),
         ]
     finally:
         await hass.async_stop(force=True)
 
 
-def test_provider_history_stays_with_its_agent_and_model() -> None:
-    """Use only the visible reply if the account, agent, or model changes."""
+async def test_provider_history_is_session_private(tmp_path: Path) -> None:
+    """Keep replay items out of traces and clear them with the chat session."""
+    from dataclasses import asdict
+
+    from homeassistant.helpers import chat_session
+
     from custom_components.spacexsi._client import Message, ResponseItem
     from custom_components.spacexsi.conversation import (
         _convert_content,
-        _NativeResponse,
+        _replay_history,
     )
 
+    hass = HomeAssistant(str(tmp_path))
     scope = ("account", "conversation.agent", "grok-fixture")
     item = ResponseItem({"type": "reasoning", "encrypted_content": "opaque-state"})
-    reply = conversation.AssistantContent(
-        agent_id=scope[1],
-        content="Visible reply",
-        native=_NativeResponse(scope, (item,)),
-    )
-    assert _convert_content([reply], scope=scope) == [item]
-    assert "opaque-state" not in repr(reply.native)
-    assert "native" not in reply.as_dict()
+    try:
+        with chat_session.async_get_chat_session(hass, context=None) as session:
+            log = conversation.ChatLog(hass, session.conversation_id)
+            history = _replay_history(log, scope)
+            reply = conversation.AssistantContent(
+                agent_id=scope[1],
+                content="Visible reply",
+                native=history.save_response((item,)),
+            )
+            assert _convert_content([reply], history) == [item]
+            assert "opaque-state" not in repr(asdict(reply))
+            for other_scope in (
+                ("different-account", *scope[1:]),
+                (scope[0], "conversation.other", scope[2]),
+                (*scope[:2], "grok-other"),
+            ):
+                assert _convert_content([reply], _replay_history(log, other_scope)) == [
+                    Message("assistant", "Visible reply")
+                ]
+            assert _replay_history(log, scope) is not history
+            history = _replay_history(log, scope)
+            session.async_cleanup()
+            assert _replay_history(log, scope) is not history
+    finally:
+        await hass.async_stop(force=True)
 
-    for other_scope in (
-        ("different-account", *scope[1:]),
-        (scope[0], "conversation.other", scope[2]),
-        (*scope[:2], "grok-other"),
-    ):
-        assert _convert_content([reply], scope=other_scope) == [
-            Message("assistant", "Visible reply")
-        ]
+
+async def test_replay_budget_evicts_the_older_chat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep the current chat intact if the aggregate replay budget is reached."""
+    from homeassistant.helpers import chat_session
+
+    from custom_components.spacexsi import conversation as spacexsi_conversation
+    from custom_components.spacexsi._client import ResponseItem
+
+    hass = HomeAssistant(str(tmp_path))
+    scope = ("account", "conversation.agent", "grok-fixture")
+    item = ResponseItem({"type": "reasoning", "encrypted_content": "fixture"})
+    try:
+        with chat_session.async_get_chat_session(hass, context=None) as older:
+            old_log = conversation.ChatLog(hass, older.conversation_id)
+            old = spacexsi_conversation._replay_history(old_log, scope)
+            old.save_response((item,))
+        with chat_session.async_get_chat_session(hass, context=None) as active:
+            active_log = conversation.ChatLog(hass, active.conversation_id)
+            current = spacexsi_conversation._replay_history(active_log, scope)
+            current.save_response((item,))
+            monkeypatch.setattr(
+                spacexsi_conversation, "_MAX_REPLAY_BYTES", current.retained_bytes
+            )
+            spacexsi_conversation._limit_replay_storage(hass, current)
+            assert current.responses
+
+        with chat_session.async_get_chat_session(
+            hass, older.conversation_id, context=None
+        ):
+            assert not spacexsi_conversation._replay_history(old_log, scope).responses
+    finally:
+        await hass.async_stop(force=True)
 
 
 async def test_publish_media_rejects_other_local_files(tmp_path: Path) -> None:

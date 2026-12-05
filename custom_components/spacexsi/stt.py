@@ -19,32 +19,53 @@ from .models import SpaceXSIConfigEntry
 PARALLEL_UPDATES = 0
 MAX_STT_SIZE = 25 * 1024 * 1024
 
+# Language tags accepted by the Grok batch transcription endpoint.
 SUPPORTED_LANGUAGES = [
     "ar",
+    "ar-AE",
+    "ar-EG",
+    "ar-SA",
+    "bg",
+    "bs",
+    "ca",
     "cs",
     "da",
     "de",
+    "el",
     "en",
     "es",
+    "es-ES",
+    "es-MX",
     "fa",
+    "fi",
     "fil",
     "fr",
     "hi",
+    "hr",
+    "hu",
     "id",
     "it",
     "ja",
     "ko",
     "mk",
     "ms",
+    "nb",
     "nl",
     "pl",
     "pt",
+    "pt-BR",
+    "pt-PT",
     "ro",
     "ru",
+    "sk",
     "sv",
     "th",
     "tr",
+    "uk",
+    "ur",
     "vi",
+    "yue",
+    "zh",
 ]
 
 
@@ -163,7 +184,7 @@ class SpaceXSISttEntity(stt.SpeechToTextEntity, SpaceXSISpeechEntity):
                 audio=audio_data,
                 filename=f"speech.{metadata.format.value}",
                 media_type=f"audio/{metadata.format.value}",
-                language=metadata.language.split("-", 1)[0],
+                language=metadata.language,
             )
         except AuthenticationError:
             self.entry.async_start_reauth(self.hass)

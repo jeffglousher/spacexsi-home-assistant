@@ -326,6 +326,8 @@ class SpaceXAISubscriptionClient:
         except openai.OpenAIError as err:
             raise SpaceXAISubscriptionError from err
         try:
+            if isinstance(response.status, str) and response.status != "completed":
+                raise InvalidResponseError
             tool_calls = tuple(
                 _parse_tool_call(item)
                 for item in response.output
@@ -340,6 +342,7 @@ class SpaceXAISubscriptionClient:
             or not isinstance(text, str)
             or (not text and not tool_calls)
             or any(tool_call.name not in offered_tools for tool_call in tool_calls)
+            or len({tool_call.id for tool_call in tool_calls}) != len(tool_calls)
         ):
             raise InvalidResponseError
         try:
@@ -794,7 +797,8 @@ def _format_tool(tool: ResponseTool) -> ToolParam:
 def _parse_tool_call(item: ResponseFunctionToolCall) -> ToolCall:
     """Convert and validate an SDK tool call."""
     if (
-        not isinstance(item.call_id, str)
+        item.status not in (None, "completed")
+        or not isinstance(item.call_id, str)
         or not item.call_id
         or not isinstance(item.name, str)
         or not item.name

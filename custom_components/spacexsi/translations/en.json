@@ -160,6 +160,9 @@
     "attachment_unavailable": {
       "message": "The attachment {filename} could not be read."
     },
+    "evaluation_inconclusive": {
+      "message": "Grok could not answer every evaluation question with the supplied evidence."
+    },
     "invalid_auth": {
       "message": "SpaceXSI rejected the current sign-in. Reauthenticate the integration to sign in again."
     },
@@ -201,6 +204,9 @@
     },
     "unsupported_image_attachment": {
       "message": "Image editing supports only JPEG and PNG source images."
+    },
+    "invalid_speech_text": {
+      "message": "Enter text to speak, with at most {limit} characters per message."
     },
     "unsupported_media": {
       "message": "The selected media type is not supported."
