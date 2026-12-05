@@ -1,6 +1,7 @@
 """Conversation support for SpaceXSI."""
 
-from collections.abc import AsyncGenerator, Callable, Iterable, Sequence
+from collections.abc import AsyncGenerator, Callable, Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from hashlib import sha256
 from pathlib import Path
@@ -66,6 +67,7 @@ class _ReplayHistory:
     ] = field(default_factory=dict)
     response_bytes: int = 0
     attachment_bytes: int = 0
+    in_use: int = 0
 
     @property
     def retained_bytes(self) -> int:
@@ -104,13 +106,15 @@ _REPLAY_HISTORY: HassKey[dict[str, _ReplayHistory]] = HassKey(
 )
 
 
+@contextmanager
 def _replay_history(
     chat_log: conversation.ChatLog, scope: tuple[str, str, str]
-) -> _ReplayHistory:
-    """Tie replay storage to the authenticated Home Assistant chat session."""
+) -> Iterator[_ReplayHistory]:
+    """Keep replay data for the chat session and protect it while a turn runs."""
     session = chat_session.current_session.get()
     if session is None or session.conversation_id != chat_log.conversation_id:
-        return _ReplayHistory(scope)
+        yield _ReplayHistory(scope)
+        return
     histories = chat_log.hass.data.setdefault(_REPLAY_HISTORY, {})
     conversation_id = session.conversation_id
     if (previous := histories.pop(conversation_id, None)) is None:
@@ -119,19 +123,23 @@ def _replay_history(
         previous if previous and previous.scope == scope else _ReplayHistory(scope)
     )
     histories[conversation_id] = history
-    return history
+    history.in_use += 1
+    try:
+        yield history
+    finally:
+        history.in_use -= 1
+        _limit_replay_storage(chat_log.hass)
 
 
-def _limit_replay_storage(hass: HomeAssistant, active: _ReplayHistory) -> None:
-    """Evict the least recently used chats when retained payloads reach the budget."""
+def _limit_replay_storage(hass: HomeAssistant) -> None:
+    """Evict idle chats in least recently used order to meet the budget."""
     histories = hass.data.get(_REPLAY_HISTORY, {})
     total = sum(history.retained_bytes for history in histories.values())
     for conversation_id, history in histories.items():
         if total <= _MAX_REPLAY_BYTES:
             break
-        if history is not active and history.retained_bytes:
+        if not history.in_use and history.retained_bytes:
             total -= history.retained_bytes
-            # An in-flight turn may still have a reference to its snapshot.
             histories[conversation_id] = _ReplayHistory(history.scope)
 
 
@@ -313,62 +321,64 @@ async def _async_handle_chat_log(
     cache_key = sha256(
         json_dumps((*scope, chat_log.conversation_id)).encode()
     ).hexdigest()
-    history = _replay_history(chat_log, scope)
-    await _async_prepare_attached_turn(hass, chat_log.content, history)
-    _limit_replay_storage(hass, history)
-    tools: list[ResponseTool] = []
-    if chat_log.llm_api:
-        tools = [
-            _format_tool(tool, chat_log.llm_api.custom_serializer)
-            for tool in chat_log.llm_api.tools
-        ]
-    tools.extend(builtin_tools)
+    with _replay_history(chat_log, scope) as history:
+        await _async_prepare_attached_turn(hass, chat_log.content, history)
+        _limit_replay_storage(hass)
+        tools: list[ResponseTool] = []
+        if chat_log.llm_api:
+            tools = [
+                _format_tool(tool, chat_log.llm_api.custom_serializer)
+                for tool in chat_log.llm_api.tools
+            ]
+        tools.extend(builtin_tools)
 
-    for _iteration in range(MAX_TOOL_ITERATIONS):
-        try:
-            response = await entry.runtime_data.client.async_create_response(
-                await async_access_token(hass, entry),
-                model=model,
-                input_data=_convert_content(chat_log.content, history),
-                tools=tools,
-                response_format=response_format,
-                prompt_cache_key=cache_key,
-            )
-        except AuthenticationError as err:
-            entry.async_start_reauth(hass)
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="invalid_auth",
-            ) from err
-        except InvalidResponseError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="invalid_response",
-            ) from err
-        except PermissionDeniedError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="not_entitled",
-            ) from err
-        except SpaceXAISubscriptionError as err:
-            LOGGER.error("Error communicating with SpaceXSI: %s", type(err).__name__)
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="api_error",
-            ) from err
+        for _iteration in range(MAX_TOOL_ITERATIONS):
+            try:
+                response = await entry.runtime_data.client.async_create_response(
+                    await async_access_token(hass, entry),
+                    model=model,
+                    input_data=_convert_content(chat_log.content, history),
+                    tools=tools,
+                    response_format=response_format,
+                    prompt_cache_key=cache_key,
+                )
+            except AuthenticationError as err:
+                entry.async_start_reauth(hass)
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="invalid_auth",
+                ) from err
+            except InvalidResponseError as err:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="invalid_response",
+                ) from err
+            except PermissionDeniedError as err:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="not_entitled",
+                ) from err
+            except SpaceXAISubscriptionError as err:
+                LOGGER.error(
+                    "Error communicating with SpaceXSI: %s", type(err).__name__
+                )
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="api_error",
+                ) from err
 
-        async for _content in chat_log.async_add_delta_content_stream(
-            agent_id, _transform_response(response, history)
-        ):
-            pass
-        _limit_replay_storage(hass, history)
-        if not chat_log.unresponded_tool_results:
-            return response
+            async for _content in chat_log.async_add_delta_content_stream(
+                agent_id, _transform_response(response, history)
+            ):
+                pass
+            _limit_replay_storage(hass)
+            if not chat_log.unresponded_tool_results:
+                return response
 
-    raise HomeAssistantError(
-        translation_domain=DOMAIN,
-        translation_key="tool_iteration_limit",
-    )
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="tool_iteration_limit",
+        )
 
 
 async def async_setup_entry(

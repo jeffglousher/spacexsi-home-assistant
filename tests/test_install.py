@@ -567,26 +567,28 @@ async def test_provider_history_is_session_private(tmp_path: Path) -> None:
     try:
         with chat_session.async_get_chat_session(hass, context=None) as session:
             log = conversation.ChatLog(hass, session.conversation_id)
-            history = _replay_history(log, scope)
-            reply = conversation.AssistantContent(
-                agent_id=scope[1],
-                content="Visible reply",
-                native=history.save_response((item,)),
-            )
-            assert _convert_content([reply], history) == [item]
-            assert "opaque-state" not in repr(asdict(reply))
+            with _replay_history(log, scope) as history:
+                reply = conversation.AssistantContent(
+                    agent_id=scope[1],
+                    content="Visible reply",
+                    native=history.save_response((item,)),
+                )
+                assert _convert_content([reply], history) == [item]
+                assert "opaque-state" not in repr(asdict(reply))
             for other_scope in (
                 ("different-account", *scope[1:]),
                 (scope[0], "conversation.other", scope[2]),
                 (*scope[:2], "grok-other"),
             ):
-                assert _convert_content([reply], _replay_history(log, other_scope)) == [
-                    Message("assistant", "Visible reply")
-                ]
-            assert _replay_history(log, scope) is not history
-            history = _replay_history(log, scope)
+                with _replay_history(log, other_scope) as other_history:
+                    assert _convert_content([reply], other_history) == [
+                        Message("assistant", "Visible reply")
+                    ]
+            with _replay_history(log, scope) as new_history:
+                assert new_history is not history
             session.async_cleanup()
-            assert _replay_history(log, scope) is not history
+            with _replay_history(log, scope) as after_cleanup:
+                assert after_cleanup is not new_history
     finally:
         await hass.async_stop(force=True)
 
@@ -597,8 +599,8 @@ async def test_replay_budget_evicts_the_older_chat(
     """Keep the current chat intact if the aggregate replay budget is reached."""
     from homeassistant.helpers import chat_session
 
-    from custom_components.spacexsi import conversation as spacexsi_conversation
     from custom_components.spacexsi._client import ResponseItem
+    from custom_components.spacexsi.conversation import _replay_history
 
     hass = HomeAssistant(str(tmp_path))
     scope = ("account", "conversation.agent", "grok-fixture")
@@ -606,22 +608,88 @@ async def test_replay_budget_evicts_the_older_chat(
     try:
         with chat_session.async_get_chat_session(hass, context=None) as older:
             old_log = conversation.ChatLog(hass, older.conversation_id)
-            old = spacexsi_conversation._replay_history(old_log, scope)
-            old.save_response((item,))
+            with _replay_history(old_log, scope) as old:
+                old.save_response((item,))
         with chat_session.async_get_chat_session(hass, context=None) as active:
             active_log = conversation.ChatLog(hass, active.conversation_id)
-            current = spacexsi_conversation._replay_history(active_log, scope)
-            current.save_response((item,))
-            monkeypatch.setattr(
-                spacexsi_conversation, "_MAX_REPLAY_BYTES", current.retained_bytes
-            )
-            spacexsi_conversation._limit_replay_storage(hass, current)
-            assert current.responses
+            with _replay_history(active_log, scope) as current:
+                current.save_response((item,))
+                monkeypatch.setattr(
+                    "custom_components.spacexsi.conversation._MAX_REPLAY_BYTES",
+                    current.retained_bytes,
+                )
 
-        with chat_session.async_get_chat_session(
-            hass, older.conversation_id, context=None
+        with (
+            chat_session.async_get_chat_session(
+                hass, older.conversation_id, context=None
+            ),
+            _replay_history(old_log, scope) as restored,
         ):
-            assert not spacexsi_conversation._replay_history(old_log, scope).responses
+            assert not restored.responses
+            assert current.responses
+    finally:
+        await hass.async_stop(force=True)
+
+
+async def test_replay_eviction_keeps_overlapping_turns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Evict the idle chat even when another in-flight chat was used earlier."""
+    from homeassistant.helpers import chat_session
+
+    from custom_components.spacexsi._client import ResponseItem
+    from custom_components.spacexsi.conversation import (
+        _limit_replay_storage,
+        _replay_history,
+    )
+
+    hass = HomeAssistant(str(tmp_path))
+    scope = ("account", "conversation.agent", "grok-fixture")
+    item = ResponseItem({"type": "reasoning", "encrypted_content": "fixture"})
+    waiting_for_provider = asyncio.Event()
+    provider_replied = asyncio.Event()
+
+    async def first_turn() -> None:
+        with chat_session.async_get_chat_session(hass, "first", context=None):
+            log = conversation.ChatLog(hass, "first")
+            with _replay_history(log, scope) as history:
+                marker = history.save_response((item,))
+                waiting_for_provider.set()
+                await provider_replied.wait()
+                assert marker in history.responses
+            with _replay_history(log, scope) as followed_up:
+                assert marker in followed_up.responses
+
+    try:
+        async with asyncio.TaskGroup() as tasks:
+            tasks.create_task(first_turn())
+            try:
+                await waiting_for_provider.wait()
+                idle_log = conversation.ChatLog(hass, "idle")
+                with (
+                    chat_session.async_get_chat_session(hass, "idle", context=None),
+                    _replay_history(idle_log, scope) as idle,
+                ):
+                    idle.save_response((item,))
+                with (
+                    chat_session.async_get_chat_session(hass, "current", context=None),
+                    _replay_history(
+                        conversation.ChatLog(hass, "current"), scope
+                    ) as current,
+                ):
+                    current.save_response((item,))
+                    monkeypatch.setattr(
+                        "custom_components.spacexsi.conversation._MAX_REPLAY_BYTES",
+                        current.retained_bytes * 2,
+                    )
+                    _limit_replay_storage(hass)
+                with (
+                    chat_session.async_get_chat_session(hass, "idle", context=None),
+                    _replay_history(idle_log, scope) as restored,
+                ):
+                    assert not restored.responses
+            finally:
+                provider_replied.set()
     finally:
         await hass.async_stop(force=True)
 
