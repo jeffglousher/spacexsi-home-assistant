@@ -4,7 +4,7 @@ In **Settings → System → AI**, choose which AI Task entity Home Assistant sh
 
 ## Use generated text in a script
 
-Use **Generate data** (`ai_task.generate_data`) and save its response in a variable. Read the result from the variable's `data` field. Select **Structured output** when the next step needs named fields. Models that accept attachments can receive JPEG, PNG, or PDF, up to 20 MiB in total. [Generate data action reference](https://www.home-assistant.io/actions/ai_task.generate_data/)
+Use **Generate data** (`ai_task.generate_data`) and save its response in a variable. Read the result from the variable's `data` field. Select **Structured output** when the next step needs named fields. SpaceXSI validates the result against your selectors. An invalid result fails the action. An optional field can be null. Models that accept attachments can receive JPEG, PNG, WebP, ICO, or PDF, up to 20 MiB in total. [Generate data action reference](https://www.home-assistant.io/actions/ai_task.generate_data/)
 
 This script asks Grok to turn a simple status report into a notification. Select a SpaceXSI entity in **Data generation tasks** or name one with `entity_id` under the action's `data`. Paste the example into a new script's **Edit in YAML** view and run it to see the generated notification.
 
@@ -25,13 +25,13 @@ mode: single
 
 ## Generate or edit an image
 
-Use **Generate image** (`ai_task.generate_image`) with a prompt. To edit existing images, attach up to five JPEG or PNG images, up to 20 MiB combined. Change **Image model** on the AI Task entity to choose another available Grok Imagine model. [Generate image action reference](https://www.home-assistant.io/actions/ai_task.generate_image/)
+Use **Generate image** (`ai_task.generate_image`) with a prompt. To edit existing images, attach up to five JPEG, PNG, or WebP images, up to 20 MiB combined. On the AI Task entity, choose an **Image model** and optionally an **Image aspect ratio**. Leaving the ratio empty lets the model choose for a new image or follow the first reference when editing. **Image generation resolution** sets 1k or 2k for new images only. Higher resolutions can cost more. [Generate image action reference](https://www.home-assistant.io/actions/ai_task.generate_image/)
 
 ## Evaluate information for a decision
 
-Decisions support is experimental and starts off. Go to **Settings → Devices & services → SpaceXSI**, select **Reconfigure AI task**, and turn on **Enable experimental Decisions**. Then select that entity in **Evaluate** (`ai_task.evaluate`) or choose it as the default under **Settings → System → AI → Decisions**.
+Decisions support is experimental and starts off. Go to **Settings → Devices & services → SpaceXSI**, select **Add AI task** or **Reconfigure AI task**, and turn on **Enable experimental Decisions**. Then select that entity in **Evaluate** (`ai_task.evaluate`) or choose it as the default under **Settings → System → AI → Decisions**. Home Assistant controls permission to use the default automatically as a separate preference.
 
-Give the action state as text or structured data, attachments, or both. Use a model with structured output support and, for JPEG, PNG, or PDF attachments, support for that file type. The combined attachment limit is 20 MiB.
+Give the action state as text or structured data, attachments, or both. Use a model with structured output support and, for JPEG, PNG, WebP, ICO, or PDF attachments, support for that file type. The combined attachment limit is 20 MiB.
 
 Grok returns estimates for yes/no, choice, and score questions. A choice uses the most likely option. A score is the expected position on the ordered scale you supplied, starting at zero. The action fails if the model cannot answer from the evidence, if options tie for first place, or if the results are invalid. Treat probabilities as uncalibrated estimates and use a deterministic check or human review before a consequential action.
 

@@ -15,6 +15,12 @@ For spoken requests, choose your speech-to-text and text-to-speech providers in 
 
 SpaceXSI streams replies automatically when Assist requests them. For longer answers, a streaming speech provider can start playing before the reply finishes. Short replies can still use Home Assistant's speech cache. If Grok rejects streaming for your session, SpaceXSI can use the buffered path.
 
+### Direct voice preview
+
+On Core builds with conversation audio input and output and Assist voice detection, choose **Direct voice (preview)** when adding or editing a conversation agent. Select a voice and use a pipeline with both speech providers unset. Core 2026.12.2 uses the separate speech providers. Clear the voice to return to that setup.
+
+The agent detects the end of one spoken command locally, sends the recording to Grok for transcription, and runs the transcript through the same model and tools as a text turn. It sends the final answer to Grok for speech synthesis. This mode waits for the full answer before playback. For speech that starts during a long reply, use the separate streaming TTS provider. The Home Assistant Labs **Next-generation voice** setting controls wake-word processing separately.
+
 ## Give agents access to tools
 
 Open the SpaceXSI entry in **Settings → Devices & services** to add or reconfigure a conversation agent. Every agent can have its own model, instructions, and tools while sharing the same Grok account.
@@ -31,7 +37,7 @@ Web search, X search, and code execution are separate options. Grok runs these t
 
 Ask follow-ups in the same Assist chat. A new chat starts with fresh context. In a script or a client that calls [`conversation.process`](https://www.home-assistant.io/actions/conversation.process/), pass the earlier result's `conversation_id` and use the same agent for each follow-up.
 
-SpaceXSI accepts JPEG and PNG images and PDF files when the selected model supports them. The model can use those files on follow-ups in the same chat while the agent, account, and model stay the same. SpaceXSI keeps up to 20 MiB of attachments per active conversation. It drops the oldest attachments when their chat runs out of room and can clear cached files from older chats to make room across conversations. Reattach a file if it has dropped out of context or after restarting Home Assistant.
+SpaceXSI accepts JPEG, PNG, WebP and ICO images and PDF files when the selected model supports them. The model can use those files on follow-ups in the same chat while the agent, account, and model stay the same. SpaceXSI keeps up to 20 MiB of attachments per active conversation. It drops the oldest attachments when their chat runs out of room and can clear cached files from older chats to make room across conversations. Reattach a file if it has dropped out of context or after restarting Home Assistant.
 
 ## Privacy and account access
 

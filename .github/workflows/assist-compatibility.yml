@@ -1,4 +1,4 @@
-name: Home Assistant AI tool compatibility
+name: Home Assistant AI compatibility
 
 on:
   schedule:
@@ -9,8 +9,12 @@ permissions:
   contents: read
 
 jobs:
-  stable:
+  compatibility:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [stable, beta]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
@@ -19,16 +23,33 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.14"
-      - name: Install stable Home Assistant and its tool dependencies
+      - name: Resolve Home Assistant channel
+        id: core
         shell: bash
+        env:
+          CHANNEL: ${{ matrix.channel }}
         run: |
-          version=$(curl --fail --silent --show-error --max-time 30 https://version.home-assistant.io/stable.json \
-            | python -c 'import json, sys; print(json.load(sys.stdin)["homeassistant"]["default"])')
-          echo "Testing Home Assistant $version"
+          version_for() {
+            curl --fail --silent --show-error --max-time 30 "https://version.home-assistant.io/$1.json" \
+              | python -c 'import json, sys; print(json.load(sys.stdin)["homeassistant"]["default"])'
+          }
+          version=$(version_for "$CHANNEL")
+          if [[ "$CHANNEL" == beta && "$version" == "$(version_for stable)" ]]; then
+            echo "Beta matches stable ($version). The stable job covers both."
+            exit 0
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Install Core and AI tool dependencies
+        if: steps.core.outputs.version
+        env:
+          version: ${{ steps.core.outputs.version }}
+        run: |
           python -m pip install "homeassistant==$version"
           constraints=$(python -c 'from importlib.resources import files; print(files("homeassistant") / "package_constraints.txt")')
+          mcp_requirement=$(python -c 'import json; from importlib.resources import files; print(json.loads((files("homeassistant") / "components/mcp/manifest.json").read_text())["requirements"][0])')
           python -m pip install --constraint "$constraints" \
             "homeassistant==$version" "openai>=3.26.0,<4" gazetteer-matcher hassil home-assistant-intents \
-            ha-ffmpeg mutagen "pytest==9.1.1" "pytest-asyncio==1.4.0"
-      - name: Check Device control and administrator tools
-        run: python -m pytest -q tests/test_install.py::test_native_llm_tool_schemas
+            ha-ffmpeg mutagen pymicro-vad pyspeex-noise "$mcp_requirement" "pytest==9.1.1" "pytest-asyncio==1.4.0"
+      - name: Exercise Assist, MCP, AI tasks, media and voice
+        if: steps.core.outputs.version
+        run: python -m pytest -q

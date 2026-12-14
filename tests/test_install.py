@@ -29,7 +29,10 @@ from httpx2 import AsyncClient, MockTransport, Request, Response
 
 
 async def test_install_and_upgrade(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    unused_tcp_port: int,
 ) -> None:
     """Load all platforms while retaining a legacy account and its agent IDs."""
     source = Path(__file__).resolve().parents[1] / "custom_components" / "spacexsi"
@@ -104,7 +107,11 @@ async def test_install_and_upgrade(
     )
 
     try:
-        assert await async_from_config_dict({"spacexsi": {}}, hass) is hass
+        config = {
+            "spacexsi": {},
+            "http": {"server_host": "127.0.0.1", "server_port": unused_tcp_port},
+        }
+        assert await async_from_config_dict(config, hass) is hass
         integration = await loader.async_get_integration(hass, "spacexsi")
         assert not integration.is_built_in
         manifest = json.loads((source / "manifest.json").read_text(encoding="utf-8"))
@@ -313,7 +320,12 @@ async def test_install_and_upgrade(
             assert streamed.response.as_dict()["speech"]["plain"]["speech"] == (
                 "Streamed reply"
             )
-            assert [delta["content"] for delta in deltas if delta.get("content")] == [
+            # Audio-capable Core also sends the user's transcript to listeners.
+            assert [
+                delta["content"]
+                for delta in deltas
+                if delta.get("role") != "user" and delta.get("content")
+            ] == [
                 "Streamed ",
                 "reply",
             ]
@@ -346,6 +358,8 @@ async def test_install_and_upgrade(
                 {
                     "model": "grok-fixture",
                     "image_model": image_model,
+                    "image_aspect_ratio": "1:1",
+                    "image_resolution": "2k",
                     "enable_decisions": True,
                 },
             )
@@ -423,7 +437,11 @@ async def test_install_and_upgrade(
                 instructions="Draw a square",
             )
             client.async_generate_image.assert_awaited_once_with(
-                "synthetic-new-access", model=image_model, prompt="Draw a square"
+                "synthetic-new-access",
+                model=image_model,
+                prompt="Draw a square",
+                aspect_ratio="1:1",
+                resolution="2k",
             )
 
             native_call = ResponseItem(
@@ -487,7 +505,9 @@ async def test_install_and_upgrade(
 
 
 @pytest.mark.parametrize("api_id", [llm.LLM_API_ASSIST, llm.LLM_API_HOME_ASSISTANT])
-async def test_native_llm_tool_schemas(tmp_path: Path, api_id: str) -> None:
+async def test_native_llm_tool_schemas(
+    tmp_path: Path, api_id: str, unused_tcp_port: int
+) -> None:
     """Check native tool definitions and Home Assistant's administrator boundary."""
     from custom_components.spacexsi.conversation import _format_tool
 
@@ -495,7 +515,12 @@ async def test_native_llm_tool_schemas(tmp_path: Path, api_id: str) -> None:
     loader.async_setup(hass)
     hass.config.skip_pip = True
     try:
-        config = {"conversation": {}, "config": {}, "automation": []}
+        config = {
+            "conversation": {},
+            "config": {},
+            "automation": [],
+            "http": {"server_host": "127.0.0.1", "server_port": unused_tcp_port},
+        }
         assert await async_from_config_dict(config, hass) is hass
         llm_context = llm.LLMContext(
             platform="spacexsi",

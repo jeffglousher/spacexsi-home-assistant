@@ -1,9 +1,10 @@
 """Exercise administrator tools, preferred data tasks and local media through HA."""
 
 import base64
+import io
 import json
 import shutil
-import socket
+import wave
 from importlib.util import find_spec
 from pathlib import Path
 from time import time
@@ -27,7 +28,7 @@ from homeassistant.helpers import entity_registry, llm
 
 
 @pytest.fixture
-async def installed(tmp_path, monkeypatch):
+async def installed(tmp_path, monkeypatch, unused_tcp_port):
     """Load synthetic local entities and replace only their provider client."""
     source = Path(__file__).resolve().parents[1] / "custom_components" / "spacexsi"
     shutil.copytree(source, tmp_path / "custom_components" / "spacexsi")
@@ -36,9 +37,7 @@ async def installed(tmp_path, monkeypatch):
 
     media_dir = tmp_path / "media"
     media_dir.mkdir()
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
+    port = unused_tcp_port
     hass = HomeAssistant(str(tmp_path))
     loader.async_setup(hass)
     hass.config.skip_pip = True
@@ -151,6 +150,55 @@ async def test_preferred_task_and_admin_tool(installed):
     ]
 
 
+async def test_structured_suggestions(installed):
+    """Validate the preferred task through the action used by automations."""
+    from custom_components.spacexsi._client import Completion
+
+    hass, client, entities, *_ = installed
+    hass.data[DATA_PREFERENCES].async_set_preferences(
+        gen_data_entity_id=entities["ai_task"]
+    )
+    client.async_create_response = AsyncMock()
+
+    async def suggest(text):
+        client.async_create_response.return_value = Completion(text, ())
+        return await hass.services.async_call(
+            "ai_task",
+            "generate_data",
+            {
+                "task_name": "Suggest an automation name " * 5,
+                "instructions": "Name and categorize the automation.",
+                "structure": {
+                    "name": {"selector": {"text": {}}, "required": True},
+                    "category": {
+                        "selector": {"select": {"options": ["Lighting", "Climate"]}}
+                    },
+                },
+            },
+            blocking=True,
+            return_response=True,
+        )
+
+    result = await suggest('{"name":"Evening lights","category":null}')
+    assert result["data"] == {"name": "Evening lights", "category": None}
+    assert (
+        len(client.async_create_response.await_args.kwargs["response_format"].name)
+        == 64
+    )
+    for invalid in (
+        "{}",
+        '{"name":"Lights","category":"Unknown"}',
+        '{"name":"A","name":"B"}',
+        '{"name":"Lights","extra":true}',
+        '{"name":NaN}',
+        '{"name":1e500}',
+        "[]",
+    ):
+        with pytest.raises(HomeAssistantError) as error:
+            await suggest(invalid)
+        assert error.value.translation_key == "invalid_structured_response"
+
+
 async def test_provider_tools_follow_the_agent_opt_in(installed):
     """Only offer provider tools enabled through agent settings."""
     from custom_components.spacexsi._client import BuiltinTool, Completion
@@ -186,6 +234,77 @@ async def test_provider_tools_follow_the_agent_opt_in(installed):
         assert reply.response.as_dict()["speech"]["plain"]["speech"] == "Done"
         offered = client.async_create_response.await_args.kwargs["tools"]
         assert offered == ([BuiltinTool(name) for name in options] if enabled else [])
+
+
+@pytest.mark.skipif(
+    not hasattr(conversation, "ConversationAudioInput"),
+    reason="Core has separate speech providers only",
+)
+async def test_native_agent_audio(installed, monkeypatch):
+    """Exercise the real Core agent registry, segmenter, transcript and audio sink."""
+    from homeassistant.components import tts
+
+    from custom_components.spacexsi import agent_audio
+    from custom_components.spacexsi._client import Completion
+
+    hass, client, entities, _, _, entry_id = installed
+    flow = await hass.config_entries.subentries.async_init(
+        (entry_id, "conversation"),
+        context={"source": "reconfigure", "subentry_id": "conversation"},
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        flow["flow_id"],
+        {"model": "test-model", "agent_voice": "eve", CONF_LLM_HASS_API: []},
+    )
+    assert result["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done()
+    agent_id = entities["conversation"]
+    info = conversation.async_get_agent_info(hass, agent_id)
+    assert info.supports_audio_input and info.supports_audio_output
+
+    detector = Mock()
+    detector.Process10ms.side_effect = lambda frame: float(any(frame))
+    monkeypatch.setattr(agent_audio, "MicroVad", lambda: detector)
+
+    async def microphone():
+        yield b"\x01" * 32000
+        yield bytes(32000)
+        pytest.fail("The detector should have ended the command")
+
+    ended = Mock()
+    audio = conversation.ConversationAudioInput(
+        tts.PcmFormat(16000, 2, 1), microphone(), ended
+    )
+    output = Mock()
+    client.async_transcribe = AsyncMock(return_value="Is it raining?")
+    client.async_create_response = AsyncMock(
+        return_value=Completion("It is sunny.", ())
+    )
+    wav = io.BytesIO()
+    with wave.open(wav, "wb") as writer:
+        writer.setparams((1, 2, 24000, 0, "NONE", ""))
+        writer.writeframes(b"\x01\x00")
+    client.async_synthesize_speech = AsyncMock(return_value=wav.getvalue())
+    reply = await conversation.async_converse(
+        hass,
+        "",
+        None,
+        Context(),
+        language="en",
+        agent_id=agent_id,
+        audio=audio,
+        audio_output=output,
+    )
+    assert ended.called
+    assert reply.response.speech["plain"]["speech"] == "It is sunny."
+    assert (
+        client.async_create_response.await_args.kwargs["input_data"][-1].content
+        == "Is it raining?"
+    )
+    output.async_set_response_audio_stream.assert_called_once()
+    fmt, stream = output.async_set_response_audio_stream.call_args.args
+    assert fmt == tts.PcmFormat(24000, 2, 1)
+    assert [chunk async for chunk in stream] == [b"\x01\x00"]
 
 
 async def test_rate_limit_is_actionable_in_assist_and_ai_tasks(installed):

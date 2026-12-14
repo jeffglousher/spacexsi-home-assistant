@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from aiohttp import ClientSession
-from homeassistant.components import ai_task, media_source
+from homeassistant.components import ai_task, conversation, media_source
 from homeassistant.components.ai_task.const import DATA_COMPONENT, DATA_PREFERENCES
 from homeassistant.components.ai_task.services import async_setup_services
 from homeassistant.components.media_source.const import DATA_MEDIA_SOURCE_PLATFORMS
@@ -24,6 +24,7 @@ from httpx2 import AsyncClient, MockTransport, Request, Response
 from custom_components.spacexsi._client import (
     AuthenticationError,
     Completion,
+    GeneratedImage,
     SpaceXAISubscriptionClient,
 )
 from custom_components.spacexsi.ai_task import SpaceXSIAITaskEntity, _parse_evaluation
@@ -103,12 +104,16 @@ def _subentry_flow(
     return flow
 
 
-async def test_decisions_setting_only_in_reconfigure() -> None:
-    """Keep newly added AI tasks off and allow a saved task to opt in or out."""
+async def test_decisions_setting_on_creation_and_reconfigure() -> None:
+    """Require explicit opt-in both when adding and editing a task."""
     data = {CONF_MODEL: "grok-test"}
     addition = _subentry_flow("ai_task_data", "user", data)
     result = await addition.async_step_user()
-    assert CONF_ENABLE_DECISIONS not in result["data_schema"].schema
+    schema = result["data_schema"]
+    assert schema(data)[CONF_ENABLE_DECISIONS] is False
+    enabled = schema(data | {CONF_ENABLE_DECISIONS: True})
+    created = await addition.async_step_init(enabled)
+    assert created["data"][CONF_ENABLE_DECISIONS] is True
 
     reconfigure = _subentry_flow("ai_task_data", "reconfigure", data)
     result = await reconfigure.async_step_reconfigure()
@@ -163,14 +168,19 @@ async def hass(
         await hass.async_stop(force=True)
 
 
+@pytest.mark.parametrize("use_default", [False, True])
 async def test_evaluate_through_home_assistant(
-    entity: SpaceXSIAITaskEntity, hass: HomeAssistant
+    entity: SpaceXSIAITaskEntity,
+    hass: HomeAssistant,
+    use_default: bool,
 ) -> None:
     """Dispatch through Home Assistant and return the three native answer types."""
+    if use_default:
+        hass.data[DATA_PREFERENCES].evaluate_entity_id = entity.entity_id
     result = await ai_task.async_evaluate(
         hass,
         task_name="Assess room activity",
-        entity_id=entity.entity_id,
+        entity_id=None if use_default else entity.entity_id,
         state={"motion": "on"},
         questions=QUESTIONS,
     )
@@ -316,6 +326,49 @@ async def test_evaluate_camera_attachment_action(
         assert error.value.translation_key == error_key
     else:
         assert result == {"answers": {"occupied": {"type": "noul", "noul": 0.9}}}
+
+
+@pytest.mark.parametrize(
+    ("mime_type", "normalized"),
+    [
+        ("image/webp; charset=binary", "image/webp"),
+        ("image/vnd.microsoft.icon", "image/x-icon"),
+    ],
+)
+async def test_evaluation_image_types(entity, hass, tmp_path, mime_type, normalized):
+    """Forward supported image types with the normalized media type."""
+    path = tmp_path / "image"
+    path.write_bytes(b"fixture")
+    await entity._async_evaluate(
+        ai_task.EvaluationTask(
+            name="Check",
+            questions=QUESTIONS,
+            attachments=[conversation.Attachment("fixture", mime_type, path)],
+        )
+    )
+    call = entity.entry.runtime_data.client.async_create_response.await_args
+    assert call.kwargs["input_data"][-1].attachments[0].media_type == normalized
+
+
+async def test_image_edit_options(entity, hass, tmp_path):
+    """Keep the reference ratio by default and omit generation-only resolution."""
+    entity.hass = hass
+    client = entity.entry.runtime_data.client
+    client.async_edit_image = AsyncMock(
+        return_value=GeneratedImage(b"output", "image/png", "fixture")
+    )
+    path = tmp_path / "image.webp"
+    path.write_bytes(b"RIFF0000WEBPdata")
+    task = ai_task.GenImageTask(
+        name="Edit",
+        instructions="Add a tree",
+        attachments=[conversation.Attachment("fixture", "image/webp", path)],
+    )
+    await entity._async_generate_image(task, conversation.ChatLog(hass, "test"))
+    options = client.async_edit_image.await_args.kwargs
+    assert options["images"][0].media_type == "image/webp"
+    assert options["aspect_ratio"] is None
+    assert "resolution" not in options
 
 
 async def test_evaluate_starts_reauthentication(entity: SpaceXSIAITaskEntity) -> None:

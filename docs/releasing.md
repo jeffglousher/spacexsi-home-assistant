@@ -1,8 +1,10 @@
 # Release SpaceXSI
 
-SpaceXSI is a Home Assistant custom integration. The Marketplace installs `custom_components/spacexsi` from a GitHub release. The community catalog lets people find it by name. A published repository can also be added by link before the catalog accepts it.
+SpaceXSI is listed in the [Marketplace catalog](https://github.com/hacs/default/pull/15705). Publish routine updates in [this repository](https://github.com/jeffglousher/spacexsi-home-assistant/releases). The catalog follows new releases automatically. Check the catalog entry separately if you move or rename the repository.
 
 ## Check the candidate
+
+Review the [AI feature comparison and outstanding checks](ai-compatibility.md) before choosing a release channel.
 
 1. Use Python 3.14 in an isolated environment. Install the packages from the `client-tests` job in [Validate](../.github/workflows/validate.yml) and run its test and coverage commands from the repository root. Review uncovered paths that affect sign-in, cloud failures, or user data.
 2. On a test Home Assistant, verify device-code setup and same-account reauthentication. Try a two-turn Assist conversation with an exposed entity and use a separate administrator agent to read a test automation. Run a spoken Assist turn, **Suggest** on a test automation, and **Evaluate** with a synthetic camera snapshot. Exercise any changed media actions, including their error paths.
@@ -13,13 +15,10 @@ Keep live test records private. For a bug report, share the Home Assistant and S
 
 ## Publish a GitHub release
 
-1. Create the public repository `jeffglousher/spacexsi-home-assistant` with issues enabled. Set the repository description to “Grok subscription integration for Home Assistant Assist and AI tasks” and use topics such as `home-assistant`, `home-assistant-integration`, `grok`, and `assist`.
-2. Push the reviewed candidate to the default branch. Check that **Validate** passes tests, hassfest, and HACS validation on that commit. Save the passing HACS and hassfest workflow links for the catalog submission.
-3. In **Releases → Draft a new release**, create the tag matching `manifest.json` and target the tested commit. For the first stable release, use `1.0.0`. Put minimum-version and upgrade instructions first in the release notes. Publish the release once the checks pass. GitHub's source archive is sufficient for this repository layout.
-4. Try the [Marketplace install link](https://my.home-assistant.io/redirect/marketplace_repository/?owner=jeffglousher&repository=spacexsi-home-assistant&category=integration) on a test instance. Confirm the displayed release, installation, and setup flow.
+1. Set a new `version` in `custom_components/spacexsi/manifest.json`. Raise the minimum in `hacs.json` only when older Core versions can no longer run the integration.
+2. Push the reviewed changes and check that **Validate** passes tests, hassfest and HACS validation on the release commit. Run **Home Assistant AI compatibility** for current stable and beta coverage. When both channels point to one build, that build runs once.
+3. In **Releases → Draft a new release**, target the tested commit and use exactly the manifest version as the tag. Put upgrade steps and minimum versions first. Publish the GitHub release with its notes. Marketplace uses GitHub's source archive for this layout.
+4. For a trial such as `1.1.0b1`, check **Set as a pre-release**. Testers turn on **Pre-release** for SpaceXSI in Marketplace. For the stable release, change the manifest to the final version, repeat validation, and publish a regular release with the matching tag.
+5. Verify the [Marketplace listing](https://my.home-assistant.io/redirect/marketplace_repository/?owner=jeffglousher&repository=spacexsi-home-assistant&category=integration), a clean install, and an upgrade retaining entity IDs. Catalog generation runs every four hours and Home Assistant fetches it every six hours. Allow time for both before investigating a missing update.
 
-See the Home Assistant guides for [publishing an integration](https://contributors.home-assistant.io/marketplace/guides/integrations/) and [releases and updates](https://contributors.home-assistant.io/marketplace/guides/releases/).
-
-## Submit to the catalog
-
-In your personal fork of [`hacs/default`](https://github.com/hacs/default), create a branch from `master`. Add `jeffglousher/spacexsi-home-assistant` to the `integration` file in case-insensitive alphabetical order. Open the pull request from that branch and complete its template with the published release link and passing HACS and hassfest links. Leave reviewer selection to the catalog maintainers. Follow the [catalog submission guide](https://contributors.home-assistant.io/marketplace/guides/catalog/).
+See [Home Assistant releases and updates](https://contributors.home-assistant.io/marketplace/guides/releases/).

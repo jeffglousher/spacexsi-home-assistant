@@ -25,7 +25,9 @@ from custom_components.spacexsi._client import (
 
 
 @pytest.fixture
-async def setup_flow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+async def setup_flow(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unused_tcp_port: int
+):
     """Load the real flow with a controlled provider client."""
     source = Path(config_flow.__file__).parent
     shutil.copytree(source, tmp_path / "custom_components" / "spacexsi")
@@ -62,7 +64,11 @@ async def setup_flow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(config_flow, "create_client", Mock(return_value=client))
     monkeypatch.setattr(spacexsi, "create_client", Mock(return_value=client))
     try:
-        assert await async_from_config_dict({"spacexsi": {}}, hass) is hass
+        config = {
+            "spacexsi": {},
+            "http": {"server_host": "127.0.0.1", "server_port": unused_tcp_port},
+        }
+        assert await async_from_config_dict(config, hass) is hass
         yield hass, client, token
     finally:
         await hass.async_stop(force=True)
