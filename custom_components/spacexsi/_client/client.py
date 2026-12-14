@@ -16,6 +16,11 @@ from urllib.parse import urlsplit
 import openai
 from aiohttp import ClientError, ClientResponse, ClientSession, ClientTimeout, FormData
 from httpx2 import AsyncClient as HttpxClient
+
+# Resolve the SDK's lazy resources when HA imports the integration in a worker.
+# Otherwise the first model lookup and Assist turn import modules on the event loop.
+from openai.resources.models import AsyncModels  # noqa: F401
+from openai.resources.responses import AsyncResponses  # noqa: F401
 from openai.types.responses import (
     EasyInputMessageParam,
     FunctionToolParam,
