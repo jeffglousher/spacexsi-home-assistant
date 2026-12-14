@@ -29,7 +29,10 @@ from httpx2 import AsyncClient, MockTransport, Request, Response
 
 
 async def test_install_and_upgrade(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    unused_tcp_port: int,
 ) -> None:
     """Load all platforms while retaining a legacy account and its agent IDs."""
     source = Path(__file__).resolve().parents[1] / "custom_components" / "spacexsi"
@@ -51,7 +54,7 @@ async def test_install_and_upgrade(
         ToolResult,
     )
     from custom_components.spacexsi.conversation import _REPLAY_HISTORY
-    from custom_components.spacexsi.entity import configured_model
+    from custom_components.spacexsi.entity import async_access_token, configured_model
 
     hass = HomeAssistant(str(tmp_path))
     loader.async_setup(hass)
@@ -104,7 +107,11 @@ async def test_install_and_upgrade(
     )
 
     try:
-        assert await async_from_config_dict({"spacexsi": {}}, hass) is hass
+        config = {
+            "spacexsi": {},
+            "http": {"server_host": "127.0.0.1", "server_port": unused_tcp_port},
+        }
+        assert await async_from_config_dict(config, hass) is hass
         integration = await loader.async_get_integration(hass, "spacexsi")
         assert not integration.is_built_in
         manifest = json.loads((source / "manifest.json").read_text(encoding="utf-8"))
@@ -128,6 +135,7 @@ async def test_install_and_upgrade(
             assert dict(entry.data["token"]) == token
             assert set(entry.subentries) == {row["subentry_id"] for row in subentries}
             assert entry.runtime_data.models == ("grok-fixture",)
+            assert entry.runtime_data.image_models == ("grok-imagine-image-2.0",)
             assert configured_model(entry, entry.subentries["test-0"]) == "grok-fixture"
             with pytest.raises(HomeAssistantError) as error:
                 configured_model(entry, entry.subentries["test-1"])
@@ -156,33 +164,60 @@ async def test_install_and_upgrade(
                 )
             )
             approved = asyncio.Event()
+            refresh_started = asyncio.Event()
+            finish_refresh = asyncio.Event()
+            account_checked = asyncio.Event()
 
             async def poll_device_token(device: DeviceAuthorization) -> OAuthToken:
                 await approved.wait()
                 return OAuthToken(new_token)
 
+            async def old_refresh(current_token: dict) -> dict:
+                assert current_token["access_token"] == token["access_token"]
+                refresh_started.set()
+                await finish_refresh.wait()
+                return {**token, "access_token": "stale-refresh-result"}
+
+            async def get_account(access_token: str) -> Account:
+                assert access_token == new_token["access_token"]
+                account_checked.set()
+                return Account(entry.unique_id, None, None)
+
             client.async_poll_device_token = AsyncMock(side_effect=poll_device_token)
-            client.async_get_account = AsyncMock(
-                return_value=Account(entry.unique_id, None, None)
-            )
+            client.async_get_account = AsyncMock(side_effect=get_account)
 
             original_runtime = entry.runtime_data
-            result = await hass.config_entries.flow.async_init(
-                "spacexsi",
-                context={"source": "reauth", "entry_id": entry.entry_id},
-                data=dict(entry.data),
+            hass.config_entries.async_update_entry(
+                entry, data={**entry.data, "token": {**token, "expires_at": 0}}
             )
-            assert result["step_id"] == "reauth_confirm"
-            with patch.object(config_flow, "create_client", return_value=client):
-                result = await hass.config_entries.flow.async_configure(
-                    result["flow_id"], {}
-                )
-                assert result["type"] is FlowResultType.SHOW_PROGRESS
-                approved.set()
-                await hass.async_block_till_done()
-                result = await hass.config_entries.flow.async_configure(
-                    result["flow_id"]
-                )
+            with (
+                patch.object(config_flow, "create_client", return_value=client),
+                patch.object(
+                    original_runtime.oauth_session.implementation,
+                    "async_refresh_token",
+                    side_effect=old_refresh,
+                ),
+            ):
+                async with asyncio.timeout(10), asyncio.TaskGroup() as tasks:
+                    tasks.create_task(async_access_token(hass, entry))
+                    await refresh_started.wait()
+                    manager = hass.config_entries.flow
+                    result = await manager.async_init(
+                        "spacexsi",
+                        context={"source": "reauth", "entry_id": entry.entry_id},
+                        data=dict(entry.data),
+                    )
+                    assert result["step_id"] == "reauth_confirm"
+                    result = await manager.async_configure(result["flow_id"], {})
+                    assert result["type"] is FlowResultType.SHOW_PROGRESS
+                    approved.set()
+                    await hass.async_block_till_done()
+                    reauth = tasks.create_task(
+                        manager.async_configure(result["flow_id"])
+                    )
+                    await account_checked.wait()
+                    finish_refresh.set()
+                result = reauth.result()
             await hass.async_block_till_done()
             client.async_poll_device_token.assert_awaited_once()
             assert result["type"] is FlowResultType.ABORT
@@ -286,7 +321,12 @@ async def test_install_and_upgrade(
             assert streamed.response.as_dict()["speech"]["plain"]["speech"] == (
                 "Streamed reply"
             )
-            assert [delta["content"] for delta in deltas if delta.get("content")] == [
+            # Audio-capable Core also sends the user's transcript to listeners.
+            assert [
+                delta["content"]
+                for delta in deltas
+                if delta.get("role") != "user" and delta.get("content")
+            ] == [
                 "Streamed ",
                 "reply",
             ]
@@ -319,6 +359,8 @@ async def test_install_and_upgrade(
                 {
                     "model": "grok-fixture",
                     "image_model": image_model,
+                    "image_aspect_ratio": "1:1",
+                    "image_resolution": "2k",
                     "enable_decisions": True,
                 },
             )
@@ -396,7 +438,11 @@ async def test_install_and_upgrade(
                 instructions="Draw a square",
             )
             client.async_generate_image.assert_awaited_once_with(
-                "synthetic-new-access", model=image_model, prompt="Draw a square"
+                "synthetic-new-access",
+                model=image_model,
+                prompt="Draw a square",
+                aspect_ratio="1:1",
+                resolution="2k",
             )
 
             native_call = ResponseItem(
@@ -453,29 +499,6 @@ async def test_install_and_upgrade(
             assert tool_result.call_id == "test-call"
             assert json.loads(tool_result.output)["data"]["date"]
 
-            client.async_get_account.return_value = Account("new-fixture", None, None)
-            original_catalog = client.async_list_models.return_value
-            client.async_list_models.return_value = ("grok-imagine-image-2.0",)
-            with patch.object(config_flow, "create_client", return_value=client):
-                result = await hass.config_entries.flow.async_init(
-                    "spacexsi", context={"source": "user"}
-                )
-                assert result["type"] is FlowResultType.SHOW_PROGRESS_DONE
-                result = await hass.config_entries.flow.async_configure(
-                    result["flow_id"]
-                )
-                assert result["step_id"] == "no_models_available"
-                client.async_list_models.return_value = original_catalog
-                result = await hass.config_entries.flow.async_configure(
-                    result["flow_id"], {}
-                )
-            assert result["step_id"] == "conversation"
-            assert (
-                result["data_schema"]({"model": "grok-fixture"})["model"]
-                == "grok-fixture"
-            )
-            hass.config_entries.flow.async_abort(result["flow_id"])
-
             assert await hass.config_entries.async_unload(entry.entry_id)
             assert entry.state == ConfigEntryState.NOT_LOADED
     finally:
@@ -483,7 +506,9 @@ async def test_install_and_upgrade(
 
 
 @pytest.mark.parametrize("api_id", [llm.LLM_API_ASSIST, llm.LLM_API_HOME_ASSISTANT])
-async def test_native_llm_tool_schemas(tmp_path: Path, api_id: str) -> None:
+async def test_native_llm_tool_schemas(
+    tmp_path: Path, api_id: str, unused_tcp_port: int
+) -> None:
     """Check native tool definitions and Home Assistant's administrator boundary."""
     from custom_components.spacexsi.conversation import _format_tool
 
@@ -491,7 +516,12 @@ async def test_native_llm_tool_schemas(tmp_path: Path, api_id: str) -> None:
     loader.async_setup(hass)
     hass.config.skip_pip = True
     try:
-        config = {"conversation": {}, "config": {}, "automation": []}
+        config = {
+            "conversation": {},
+            "config": {},
+            "automation": [],
+            "http": {"server_host": "127.0.0.1", "server_port": unused_tcp_port},
+        }
         assert await async_from_config_dict(config, hass) is hass
         llm_context = llm.LLMContext(
             platform="spacexsi",

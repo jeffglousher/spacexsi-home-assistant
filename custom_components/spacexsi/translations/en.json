@@ -13,6 +13,7 @@
     "step": {
       "conversation": {
         "data": {
+          "agent_voice": "Direct voice (preview)",
           "code_interpreter": "Code interpreter",
           "llm_hass_api": "AI tools",
           "model": "Model",
@@ -21,6 +22,7 @@
           "x_search": "X search"
         },
         "data_description": {
+          "agent_voice": "Choose a voice to let this agent transcribe and speak through Grok when the pipeline has no speech providers. Clear to use separate providers.",
           "code_interpreter": "Allow Grok to run Python code in an isolated environment.",
           "llm_hass_api": "Device control only accesses entities exposed to Assist. The Home Assistant tool set can access everything and is available only to administrators.",
           "model": "The Grok model used by this conversation agent.",
@@ -64,13 +66,17 @@
         "init": {
           "data": {
             "enable_decisions": "Enable experimental Decisions",
+            "image_aspect_ratio": "Image aspect ratio",
             "image_model": "Image model",
+            "image_resolution": "Image generation resolution",
             "model": "Model",
             "name": "Name"
           },
           "data_description": {
-            "enable_decisions": "Use Grok’s probability estimates for Home Assistant evaluation tasks.",
+            "enable_decisions": "Allow Evaluate to send state and attachments to Grok for probability estimates. Choose the preferred entity separately under System → AI.",
+            "image_aspect_ratio": "Leave empty for automatic sizing or to follow the first reference image when editing.",
             "image_model": "The Grok Imagine model used to generate and edit images.",
+            "image_resolution": "Applies to new images. Leave empty for the model default. Higher resolutions may cost more.",
             "model": "The Grok model used for data generation."
           }
         }
@@ -89,6 +95,7 @@
       "step": {
         "init": {
           "data": {
+            "agent_voice": "Direct voice (preview)",
             "code_interpreter": "Code interpreter",
             "llm_hass_api": "AI tools",
             "model": "Model",
@@ -98,6 +105,7 @@
             "x_search": "X search"
           },
           "data_description": {
+            "agent_voice": "Choose a voice to let this agent transcribe and speak through Grok when the pipeline has no speech providers. Clear to use separate providers.",
             "code_interpreter": "Allow Grok to run Python code in an isolated environment.",
             "llm_hass_api": "Device control only accesses entities exposed to Assist. The Home Assistant tool set can access everything and is available only to administrators.",
             "model": "The Grok model used by this conversation agent.",
@@ -150,6 +158,9 @@
     }
   },
   "exceptions": {
+    "invalid_audio": {
+      "message": "Direct voice requires 16 kHz, 16-bit mono PCM audio."
+    },
     "api_error": {
       "message": "SpaceXSI returned an error while generating a response."
     },
@@ -195,6 +206,15 @@
     "not_entitled": {
       "message": "The signed-in account cannot access the SpaceXSI subscription API. Confirm that the account has an eligible subscription."
     },
+    "provider_unavailable": {
+      "message": "Grok is temporarily unreachable. Check your internet connection and try again shortly."
+    },
+    "rate_limited": {
+      "message": "Grok is limiting requests for this account. Wait before trying again."
+    },
+    "request_timed_out": {
+      "message": "Grok took too long to respond. Try again shortly."
+    },
     "too_many_image_attachments": {
       "message": "Image editing supports up to five source images."
     },
@@ -202,10 +222,10 @@
       "message": "SpaceXSI stopped after reaching the tool-call limit."
     },
     "unsupported_attachment": {
-      "message": "The attachment {filename} is not a JPEG image, PNG image, or PDF."
+      "message": "Choose a JPEG, PNG, WebP, ICO, or PDF file in place of {filename}."
     },
     "unsupported_image_attachment": {
-      "message": "Image editing supports only JPEG and PNG source images."
+      "message": "Choose JPEG, PNG, or WebP source images for editing."
     },
     "invalid_speech_text": {
       "message": "Enter text to speak, with at most {limit} characters per message."

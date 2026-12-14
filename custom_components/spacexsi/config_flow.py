@@ -26,7 +26,7 @@ from homeassistant.helpers.selector import (
     TemplateSelector,
 )
 
-from . import create_client
+from . import agent_audio, create_client
 from ._client import (
     AuthenticationError,
     AuthorizationDeniedError,
@@ -42,9 +42,12 @@ from ._client import (
 )
 from .const import (
     AUTH_IMPLEMENTATION,
+    CONF_AGENT_VOICE,
     CONF_CODE_INTERPRETER,
     CONF_ENABLE_DECISIONS,
+    CONF_IMAGE_ASPECT_RATIO,
     CONF_IMAGE_MODEL,
+    CONF_IMAGE_RESOLUTION,
     CONF_TTS_SPEED,
     CONF_WEB_SEARCH,
     CONF_X_SEARCH,
@@ -57,16 +60,34 @@ from .const import (
     RECOMMENDED_IMAGE_MODEL,
     RECOMMENDED_TTS_SPEED,
 )
-from .models import SpaceXSIConfigEntry, response_models
+from .models import SpaceXSIConfigEntry, response_models, token_update_lock
+from .tts import SUPPORTED_VOICES
 
 PROVIDER_TOOL_OPTIONS = (CONF_WEB_SEARCH, CONF_X_SEARCH, CONF_CODE_INTERPRETER)
+IMAGE_RATIOS = [
+    "1:1",
+    "16:9",
+    "9:16",
+    "4:3",
+    "3:4",
+    "3:2",
+    "2:3",
+    "2:1",
+    "1:2",
+    "19.5:9",
+    "9:19.5",
+    "20:9",
+    "9:20",
+    "21:9",
+    "5:2",
+]
 
 
 def _clean_conversation_options(options: dict[str, Any]) -> dict[str, Any]:
     """Remove disabled optional capabilities from stored options."""
     if not options.get(CONF_LLM_HASS_API):
         options.pop(CONF_LLM_HASS_API, None)
-    for option in PROVIDER_TOOL_OPTIONS:
+    for option in (*PROVIDER_TOOL_OPTIONS, CONF_AGENT_VOICE):
         if not options.get(option):
             options.pop(option, None)
     return options
@@ -77,24 +98,33 @@ def _conversation_schema(
     hass_apis: list[SelectOptionDict],
 ) -> vol.Schema:
     """Return the conversation configuration schema."""
-    return vol.Schema(
-        {
-            vol.Required(CONF_MODEL): SelectSelector(
-                SelectSelectorConfig(
-                    options=list(models),
-                    mode=SelectSelectorMode.DROPDOWN,
-                    sort=True,
-                )
-            ),
-            vol.Optional(CONF_PROMPT): TemplateSelector(),
-            vol.Optional(CONF_LLM_HASS_API): SelectSelector(
-                SelectSelectorConfig(options=hass_apis, multiple=True)
-            ),
-            vol.Optional(CONF_WEB_SEARCH, default=False): bool,
-            vol.Optional(CONF_X_SEARCH, default=False): bool,
-            vol.Optional(CONF_CODE_INTERPRETER, default=False): bool,
-        }
-    )
+    schema = {
+        vol.Required(CONF_MODEL): SelectSelector(
+            SelectSelectorConfig(
+                options=list(models),
+                mode=SelectSelectorMode.DROPDOWN,
+                sort=True,
+            )
+        ),
+        vol.Optional(CONF_PROMPT): TemplateSelector(),
+        vol.Optional(CONF_LLM_HASS_API): SelectSelector(
+            SelectSelectorConfig(options=hass_apis, multiple=True)
+        ),
+        vol.Optional(CONF_WEB_SEARCH, default=False): bool,
+        vol.Optional(CONF_X_SEARCH, default=False): bool,
+        vol.Optional(CONF_CODE_INTERPRETER, default=False): bool,
+    }
+    if agent_audio.AUDIO_FEATURES:
+        schema[vol.Optional(CONF_AGENT_VOICE)] = SelectSelector(
+            SelectSelectorConfig(
+                options=[
+                    SelectOptionDict(value=voice.voice_id, label=voice.name)
+                    for voice in SUPPORTED_VOICES
+                ],
+                mode=SelectSelectorMode.DROPDOWN,
+            )
+        )
+    return vol.Schema(schema)
 
 
 class SpaceXSIConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -220,9 +250,10 @@ class SpaceXSIConfigFlow(ConfigFlow, domain=DOMAIN):
 
         if self.source == SOURCE_REAUTH:
             entry = self._get_reauth_entry()
-            result = self.async_update_and_abort(
-                entry, data_updates={"token": self._token}
-            )
+            async with token_update_lock(entry):
+                result = self.async_update_and_abort(
+                    entry, data_updates={"token": self._token}
+                )
             # Token changes alone do not trigger the subentry update listener.
             self.hass.config_entries.async_schedule_reload(entry.entry_id)
             return result
@@ -431,12 +462,34 @@ class SpaceXSIEntitySubentryFlow(ConfigSubentryFlow):
                     ),
                     vol.Optional(
                         CONF_IMAGE_MODEL, default=RECOMMENDED_IMAGE_MODEL
-                    ): vol.All(str, vol.Strip, vol.Length(min=1)),
-                    **(
-                        {vol.Optional(CONF_ENABLE_DECISIONS, default=False): bool}
-                        if not self._is_new
-                        else {}
+                    ): vol.All(
+                        SelectSelector(
+                            SelectSelectorConfig(
+                                options=sorted(
+                                    {
+                                        RECOMMENDED_IMAGE_MODEL,
+                                        *entry.runtime_data.image_models,
+                                    }
+                                ),
+                                custom_value=True,
+                                mode=SelectSelectorMode.DROPDOWN,
+                            )
+                        ),
+                        str,
+                        vol.Strip,
+                        vol.Length(min=1),
                     ),
+                    vol.Optional(CONF_IMAGE_ASPECT_RATIO): SelectSelector(
+                        SelectSelectorConfig(
+                            options=IMAGE_RATIOS, mode=SelectSelectorMode.DROPDOWN
+                        )
+                    ),
+                    vol.Optional(CONF_IMAGE_RESOLUTION): SelectSelector(
+                        SelectSelectorConfig(
+                            options=["1k", "2k"], mode=SelectSelectorMode.DROPDOWN
+                        )
+                    ),
+                    vol.Optional(CONF_ENABLE_DECISIONS, default=False): bool,
                 }
             )
             default_name = DEFAULT_AI_TASK_NAME

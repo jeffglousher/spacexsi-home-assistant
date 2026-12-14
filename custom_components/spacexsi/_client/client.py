@@ -16,6 +16,11 @@ from urllib.parse import urlsplit
 import openai
 from aiohttp import ClientError, ClientResponse, ClientSession, ClientTimeout, FormData
 from httpx2 import AsyncClient as HttpxClient
+
+# Resolve the SDK's lazy resources when HA imports the integration in a worker.
+# Otherwise the first model lookup and Assist turn import modules on the event loop.
+from openai.resources.models import AsyncModels  # noqa: F401
+from openai.resources.responses import AsyncResponses  # noqa: F401
 from openai.types.responses import (
     EasyInputMessageParam,
     FunctionToolParam,
@@ -661,6 +666,10 @@ def _response_errors(*, streaming_request: bool = False) -> Iterator[None]:
             )
         ):
             raise StreamingUnavailableError from err
+        if err.status_code == HTTPStatus.REQUEST_TIMEOUT:
+            raise RequestTimeoutError from err
+        if err.status_code >= HTTPStatus.INTERNAL_SERVER_ERROR:
+            raise ConnectionFailureError from err
         _LOGGER.warning("Grok Responses request failed with HTTP %s", err.status_code)
         raise SpaceXAISubscriptionError from err
     except openai.OpenAIError as err:
@@ -696,7 +705,13 @@ def _parse_completion(response: Response, tools: Sequence[ResponseTool]) -> Comp
         )
     except (AttributeError, TypeError, ValueError) as err:
         raise InvalidResponseError from err
-    return Completion(text, tool_calls, output)
+    tokens = getattr(getattr(response, "usage", None), "total_tokens", None)
+    return Completion(
+        text,
+        tool_calls,
+        output,
+        tokens if type(tokens) is int and tokens >= 0 else None,
+    )
 
 
 async def _async_read_speech(response: ClientResponse) -> bytes:

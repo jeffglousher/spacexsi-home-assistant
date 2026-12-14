@@ -13,22 +13,21 @@ from homeassistant.config_entries import ConfigSubentry
 from homeassistant.const import CONF_LLM_HASS_API, CONF_MODEL, CONF_PROMPT, MATCH_ALL
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import chat_session, llm
+from homeassistant.helpers import chat_session, intent, llm
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.json import json_bytes, json_dumps
 from homeassistant.util.hass_dict import HassKey
 from probatio import to_openapi
 
+from . import agent_audio
 from ._client import (
     Attachment,
-    AuthenticationError,
     BuiltinTool,
     Completion,
     InputItem,
     InvalidResponseError,
     Message,
-    PermissionDeniedError,
     ResponseFormat,
     ResponseItem,
     ResponseTool,
@@ -39,6 +38,7 @@ from ._client import (
     ToolResult,
 )
 from .const import (
+    CONF_AGENT_VOICE,
     CONF_CODE_INTERPRETER,
     CONF_WEB_SEARCH,
     CONF_X_SEARCH,
@@ -47,7 +47,7 @@ from .const import (
     MAX_ATTACHMENT_SIZE,
     MAX_TOOL_ITERATIONS,
 )
-from .entity import async_access_token, configured_model
+from .entity import async_access_token, configured_model, translate_provider_error
 from .models import SpaceXSIConfigEntry
 
 PARALLEL_UPDATES = 0
@@ -238,7 +238,15 @@ def _prepare_attachments(files: list[tuple[Path, str]]) -> tuple[Attachment, ...
         media_type = media_type.partition(";")[0].strip().lower()
         if media_type == "image/jpg":
             media_type = "image/jpeg"
-        if media_type not in ("image/jpeg", "image/png", "application/pdf"):
+        if media_type in ("image/vnd.microsoft.icon", "image/ico"):
+            media_type = "image/x-icon"
+        if media_type not in (
+            "image/jpeg",
+            "image/png",
+            "image/webp",
+            "image/x-icon",
+            "application/pdf",
+        ):
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="unsupported_attachment",
@@ -374,7 +382,8 @@ async def _async_handle_chat_log(
     cache_key = sha256(
         json_dumps((*scope, chat_log.conversation_id)).encode()
     ).hexdigest()
-    with _replay_history(chat_log, scope) as history:
+    stats = entry.runtime_data.stats
+    with stats.turn(), _replay_history(chat_log, scope) as history:
         await _async_prepare_attached_turn(hass, chat_log.content, history)
         _limit_replay_storage(hass)
         tools: list[ResponseTool] = []
@@ -406,6 +415,7 @@ async def _async_handle_chat_log(
                             ),
                         )
                     except StreamingUnavailableError:
+                        stats.stream_fallbacks += 1
                         stream_reply = False
                 if response is None:
                     response = await client.async_create_response(
@@ -420,31 +430,10 @@ async def _async_handle_chat_log(
                         agent_id, _transform_response(response, history)
                     ):
                         pass
-            except AuthenticationError as err:
-                entry.async_start_reauth(hass)
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN,
-                    translation_key="invalid_auth",
-                ) from err
-            except InvalidResponseError as err:
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN,
-                    translation_key="invalid_response",
-                ) from err
-            except PermissionDeniedError as err:
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN,
-                    translation_key="not_entitled",
-                ) from err
             except SpaceXAISubscriptionError as err:
-                LOGGER.error(
-                    "Error communicating with SpaceXSI: %s", type(err).__name__
-                )
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN,
-                    translation_key="api_error",
-                ) from err
+                raise translate_provider_error(hass, entry, err) from err
 
+            stats.record(response)
             _limit_replay_storage(hass)
             if not chat_log.unresponded_tool_results:
                 return response
@@ -505,6 +494,11 @@ class SpaceXSIConversationEntity(
             self._attr_supported_features = (
                 conversation.ConversationEntityFeature.CONTROL
             )
+        self._voice = (
+            subentry.data.get(CONF_AGENT_VOICE) if agent_audio.AUDIO_FEATURES else None
+        )
+        if self._voice:
+            self._attr_supported_features |= agent_audio.AUDIO_FEATURES
 
     @property
     @override
@@ -529,6 +523,19 @@ class SpaceXSIConversationEntity(
         except conversation.ConverseError as err:
             return err.as_conversation_result()
 
+        if self._voice and user_input.audio is not None:
+            transcript = await agent_audio.async_transcribe_turn(
+                self.hass, self.entry, user_input.audio, user_input.language
+            )
+            if not transcript:
+                return conversation.ConversationResult(
+                    response=intent.IntentResponse(language=user_input.language),
+                    conversation_id=chat_log.conversation_id,
+                )
+            chat_log.async_add_user_content(
+                conversation.UserContent(content=transcript)
+            )
+
         builtin_tools = [
             BuiltinTool(tool)
             for option, tool in (
@@ -538,7 +545,7 @@ class SpaceXSIConversationEntity(
             )
             if self.subentry.data.get(option)
         ]
-        await _async_handle_chat_log(
+        reply = await _async_handle_chat_log(
             self.entry,
             self.subentry,
             chat_log,
@@ -546,4 +553,17 @@ class SpaceXSIConversationEntity(
             builtin_tools=builtin_tools,
             stream_reply=chat_log.delta_listener is not None,
         )
+        if self._voice and user_input.audio_output is not None:
+            try:
+                await agent_audio.async_speak_turn(
+                    self.hass,
+                    self.entry,
+                    user_input.audio_output,
+                    self._voice,
+                    reply.text,
+                )
+            except HomeAssistantError as err:
+                # Tool actions can already have completed. Return the transcript
+                # so Assist can speak it with its fallback engine if available.
+                LOGGER.warning("Direct speech unavailable (%s)", err.translation_key)
         return conversation.async_get_result_from_chat_log(user_input, chat_log)

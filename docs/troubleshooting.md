@@ -1,5 +1,11 @@
 # Troubleshoot SpaceXSI
 
+## Check response performance
+
+Download diagnostics from the SpaceXSI integration entry. Under `responses`, compare completed, failed and cancelled turns, the last and total elapsed milliseconds, tool calls and streaming fallbacks. Timing includes tool calls. One turn can contain multiple provider responses. Token totals cover only responses with usage data, so check `responses_with_usage` against `responses` before estimating usage. These counters reset on entry reload or restart. They exclude speech, video and image generation and contain no prompts or replies.
+
+The `image_models` list comes from the account catalog at setup. If your model is missing, reload the entry to refresh it or enter a custom image model in the task settings.
+
 ## Installation or sign-in
 
 - **SpaceXSI is missing from Add integration.** Check that Home Assistant is at least 2026.12. If the Marketplace requests a restart, open **Settings → System → Repairs**. For a manual install, check the `custom_components/spacexsi/manifest.json` path in your configuration directory and restart.
@@ -14,6 +20,7 @@
 - **Text works but voice fails.** Open the assistant settings and verify its speech-to-text and text-to-speech providers, languages, and voice. Try a text question first, then a short voice request. Check **Settings → System → Logs** for errors from the stage that failed.
 - **A voice satellite cannot use the agent.** Check whether the agent has the administrator-only **Home Assistant** tool set enabled. Select an agent with **Device control** and confirm the intended entities are exposed. [Configure tool access](configure.md#give-agents-access-to-tools)
 - **A follow-up forgets earlier context.** Stay in the same Assist chat or pass the same `conversation_id` with the same agent and model in your calls. Reattach files that have dropped out of context. [Continue a conversation](configure.md#continue-a-conversation)
+- **Grok is limiting requests, unreachable, or taking too long to respond.** Give it time and try a short text request in Assist. For an unreachable service, check that Home Assistant can reach the internet. If a conversation already ran a Home Assistant action before the reply failed, check the device state before repeating the request.
 
 ## Media actions
 

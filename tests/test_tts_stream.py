@@ -291,3 +291,27 @@ async def test_reauth_after_both_speech_routes_reject_token() -> None:
         "test", text="Hello.", voice_id="ara", language="en", speed=1.1
     )
     entity.entry.async_start_reauth.assert_called_once_with(entity.hass)
+
+
+@pytest.mark.parametrize(
+    ("status", "message_key"),
+    [(408, "request_timed_out"), (429, "rate_limited"), (503, "provider_unavailable")],
+)
+async def test_transient_speech_failure_does_not_retry_with_batch(
+    status: int, message_key: str
+) -> None:
+    """Give the user a specific error without replaying the synthesis request."""
+    session = MagicMock()
+    session.ws_connect.return_value.__aenter__.side_effect = WSServerHandshakeError(
+        Mock(), (), status=status
+    )
+    entity, synthesize = _tts_entity(session)
+    entity.hass = Mock()
+    request = TTSAudioRequest("en", {}, _text_chunks("Hello."))
+    with patch.object(entity, "_async_access_token", AsyncMock(return_value="test")):
+        response = await entity.async_stream_tts_audio(request)
+        with pytest.raises(HomeAssistantError) as error:
+            _ = [chunk async for chunk in response.data_gen]
+    assert error.value.translation_key == message_key
+    synthesize.assert_not_awaited()
+    entity.entry.async_start_reauth.assert_not_called()

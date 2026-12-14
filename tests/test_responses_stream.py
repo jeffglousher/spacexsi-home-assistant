@@ -113,6 +113,7 @@ async def test_stream_only_yields_validated_terminal_output(
                 "status": "completed" if termination == "completed" else 200,
                 "model": "grok-fixture",
                 "output": raw_output,
+                "usage": {"input_tokens": 7, "output_tokens": 5, "total_tokens": 12},
             },
         )
 
@@ -143,6 +144,7 @@ async def test_stream_only_yields_validated_terminal_output(
             return
         result = await anext(stream)
         assert isinstance(result, Completion)
+        assert result.total_tokens == 12
         assert result.text == "Hello"
         assert result.tool_calls == (ToolCall("call-fixture", "read_fixture", {}),)
         assert [item.data for item in result.output] == raw_output
@@ -233,6 +235,8 @@ async def test_assist_fallback_only_on_explicit_stream_rejection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, explicit_unavailable: bool
 ) -> None:
     """Keep buffered compatibility without replaying a failed partial response."""
+    from custom_components.spacexsi.models import ResponseStats
+
     hass = HomeAssistant(str(tmp_path))
     chat_log = conversation.ChatLog(hass, "fixture-chat")
 
@@ -248,7 +252,9 @@ async def test_assist_fallback_only_on_explicit_stream_rejection(
     )
     entry = SimpleNamespace(
         entry_id="fixture-entry",
-        runtime_data=SimpleNamespace(client=client, models=("fixture-model",)),
+        runtime_data=SimpleNamespace(
+            client=client, models=("fixture-model",), stats=ResponseStats()
+        ),
     )
     subentry = SimpleNamespace(data={"model": "fixture-model"})
     monkeypatch.setattr(
@@ -262,6 +268,8 @@ async def test_assist_fallback_only_on_explicit_stream_rejection(
             )
             assert result.text == "Buffered reply"
             buffered.assert_awaited_once()
+            assert entry.runtime_data.stats.stream_fallbacks == 1
+            assert entry.runtime_data.stats.completed == 1
         else:
             with pytest.raises(HomeAssistantError) as error:
                 await _async_handle_chat_log(
@@ -270,5 +278,6 @@ async def test_assist_fallback_only_on_explicit_stream_rejection(
             assert error.value.translation_key == "invalid_response"
             assert len(chat_log.content) == 1
             buffered.assert_not_awaited()
+            assert entry.runtime_data.stats.failed == 1
     finally:
         await hass.async_stop(force=True)

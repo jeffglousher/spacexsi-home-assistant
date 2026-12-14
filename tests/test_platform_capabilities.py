@@ -1,14 +1,15 @@
 """Exercise administrator tools, preferred data tasks and local media through HA."""
 
 import base64
+import io
 import json
 import shutil
-import socket
+import wave
 from importlib.util import find_spec
 from pathlib import Path
 from time import time
 from types import MappingProxyType
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from aiohttp import ClientSession, web
@@ -22,12 +23,12 @@ from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import CONF_LLM_HASS_API
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.exceptions import Unauthorized
+from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.helpers import entity_registry, llm
 
 
 @pytest.fixture
-async def installed(tmp_path, monkeypatch):
+async def installed(tmp_path, monkeypatch, unused_tcp_port):
     """Load synthetic local entities and replace only their provider client."""
     source = Path(__file__).resolve().parents[1] / "custom_components" / "spacexsi"
     shutil.copytree(source, tmp_path / "custom_components" / "spacexsi")
@@ -36,9 +37,7 @@ async def installed(tmp_path, monkeypatch):
 
     media_dir = tmp_path / "media"
     media_dir.mkdir()
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
+    port = unused_tcp_port
     hass = HomeAssistant(str(tmp_path))
     loader.async_setup(hass)
     hass.config.skip_pip = True
@@ -113,7 +112,7 @@ async def test_preferred_task_and_admin_tool(installed):
         gen_data_entity_id=entities["ai_task"]
     )
     client.async_create_response = AsyncMock(
-        return_value=Completion("Suggested name", ())
+        return_value=Completion("Suggested name", (), total_tokens=12)
     )
     result = await hass.services.async_call(
         "ai_task",
@@ -123,6 +122,8 @@ async def test_preferred_task_and_admin_tool(installed):
         return_response=True,
     )
     assert result["data"] == "Suggested name"
+    entry = hass.config_entries.async_get_entry(installed[-1])
+    assert entry.runtime_data.stats.reported_tokens == 12
     admin = await hass.auth.async_create_user("Admin", group_ids=[GROUP_ID_ADMIN])
     tool = "config__get_config_entries"
     client.async_create_response = AsyncMock(
@@ -145,10 +146,63 @@ async def test_preferred_task_and_admin_tool(installed):
         item for item in second.kwargs["input_data"] if isinstance(item, ToolResult)
     )
     assert output.call_id == "list-entries"
+    assert entry.runtime_data.stats.tool_calls == 1
+    assert entry.runtime_data.stats.completed == 2
+    assert entry.runtime_data.stats.responses == 3
+    assert entry.runtime_data.stats.responses_with_usage == 1
     entries = json.loads(output.output)["data"]["result"]
     assert [(item["domain"], item["title"]) for item in entries] == [
         ("spacexsi", "Qualification account")
     ]
+
+
+async def test_structured_suggestions(installed):
+    """Validate the preferred task through the action used by automations."""
+    from custom_components.spacexsi._client import Completion
+
+    hass, client, entities, *_ = installed
+    hass.data[DATA_PREFERENCES].async_set_preferences(
+        gen_data_entity_id=entities["ai_task"]
+    )
+    client.async_create_response = AsyncMock()
+
+    async def suggest(text):
+        client.async_create_response.return_value = Completion(text, ())
+        return await hass.services.async_call(
+            "ai_task",
+            "generate_data",
+            {
+                "task_name": "Suggest an automation name " * 5,
+                "instructions": "Name and categorize the automation.",
+                "structure": {
+                    "name": {"selector": {"text": {}}, "required": True},
+                    "category": {
+                        "selector": {"select": {"options": ["Lighting", "Climate"]}}
+                    },
+                },
+            },
+            blocking=True,
+            return_response=True,
+        )
+
+    result = await suggest('{"name":"Evening lights","category":null}')
+    assert result["data"] == {"name": "Evening lights", "category": None}
+    assert (
+        len(client.async_create_response.await_args.kwargs["response_format"].name)
+        == 64
+    )
+    for invalid in (
+        "{}",
+        '{"name":"Lights","category":"Unknown"}',
+        '{"name":"A","name":"B"}',
+        '{"name":"Lights","extra":true}',
+        '{"name":NaN}',
+        '{"name":1e500}',
+        "[]",
+    ):
+        with pytest.raises(HomeAssistantError) as error:
+            await suggest(invalid)
+        assert error.value.translation_key == "invalid_structured_response"
 
 
 async def test_provider_tools_follow_the_agent_opt_in(installed):
@@ -186,6 +240,180 @@ async def test_provider_tools_follow_the_agent_opt_in(installed):
         assert reply.response.as_dict()["speech"]["plain"]["speech"] == "Done"
         offered = client.async_create_response.await_args.kwargs["tools"]
         assert offered == ([BuiltinTool(name) for name in options] if enabled else [])
+
+
+@pytest.mark.skipif(
+    not hasattr(conversation, "ConversationAudioInput"),
+    reason="Core has separate speech providers only",
+)
+async def test_native_agent_audio(installed, monkeypatch):
+    """Exercise the real Core agent registry, segmenter, transcript and audio sink."""
+    from homeassistant.components import tts
+
+    from custom_components.spacexsi import agent_audio
+    from custom_components.spacexsi._client import Completion
+
+    hass, client, entities, _, _, entry_id = installed
+    flow = await hass.config_entries.subentries.async_init(
+        (entry_id, "conversation"),
+        context={"source": "reconfigure", "subentry_id": "conversation"},
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        flow["flow_id"],
+        {"model": "test-model", "agent_voice": "eve", CONF_LLM_HASS_API: []},
+    )
+    assert result["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done()
+    agent_id = entities["conversation"]
+    info = conversation.async_get_agent_info(hass, agent_id)
+    assert info.supports_audio_input and info.supports_audio_output
+
+    detector = Mock()
+    detector.Process10ms.side_effect = lambda frame: float(any(frame))
+    monkeypatch.setattr(agent_audio, "MicroVad", lambda: detector)
+
+    async def microphone():
+        yield b"\x01" * 32000
+        yield bytes(32000)
+        pytest.fail("The detector should have ended the command")
+
+    ended = Mock()
+    audio = conversation.ConversationAudioInput(
+        tts.PcmFormat(16000, 2, 1), microphone(), ended
+    )
+    output = Mock()
+    client.async_transcribe = AsyncMock(return_value="Is it raining?")
+    client.async_create_response = AsyncMock(
+        return_value=Completion("It is sunny.", ())
+    )
+    wav = io.BytesIO()
+    with wave.open(wav, "wb") as writer:
+        writer.setparams((1, 2, 24000, 0, "NONE", ""))
+        writer.writeframes(b"\x01\x00")
+    client.async_synthesize_speech = AsyncMock(return_value=wav.getvalue())
+    reply = await conversation.async_converse(
+        hass,
+        "",
+        None,
+        Context(),
+        language="en",
+        agent_id=agent_id,
+        audio=audio,
+        audio_output=output,
+    )
+    assert ended.called
+    assert reply.response.speech["plain"]["speech"] == "It is sunny."
+    assert (
+        client.async_create_response.await_args.kwargs["input_data"][-1].content
+        == "Is it raining?"
+    )
+    output.async_set_response_audio_stream.assert_called_once()
+    fmt, stream = output.async_set_response_audio_stream.call_args.args
+    assert fmt == tts.PcmFormat(24000, 2, 1)
+    assert [chunk async for chunk in stream] == [b"\x01\x00"]
+
+
+async def test_rate_limit_is_actionable_in_assist_and_ai_tasks(installed):
+    """Expose a rate limit without retrying or showing the provider's payload."""
+    from custom_components.spacexsi._client import RateLimitError
+
+    hass, client, entities, _, _, entry_id = installed
+    admin = await hass.auth.async_create_user("Admin", group_ids=[GROUP_ID_ADMIN])
+    client.async_create_response = AsyncMock(
+        side_effect=RateLimitError("private provider details")
+    )
+    reply = await conversation.async_converse(
+        hass,
+        "Synthetic question",
+        None,
+        Context(user_id=admin.id),
+        language="en",
+        agent_id=entities["conversation"],
+    )
+    response = reply.response.as_dict()
+    assert response["response_type"] == "error"
+    assert "Wait before trying again" in response["speech"]["plain"]["speech"]
+    assert "private provider details" not in json.dumps(response)
+    client.async_create_response.assert_awaited_once()
+
+    client.async_generate_image = AsyncMock(side_effect=RateLimitError)
+    with pytest.raises(HomeAssistantError) as error:
+        await hass.services.async_call(
+            "ai_task",
+            "generate_image",
+            {
+                "task_name": "Test failure",
+                "instructions": "Synthetic prompt",
+                "entity_id": entities["ai_task"],
+            },
+            blocking=True,
+            return_response=True,
+        )
+    assert error.value.translation_key == "rate_limited"
+    client.async_generate_image.assert_awaited_once()
+
+    client.async_generate_video = AsyncMock(side_effect=RateLimitError)
+    with pytest.raises(HomeAssistantError) as error:
+        await hass.services.async_call(
+            "spacexsi",
+            "generate_video",
+            {"config_entry": entry_id, "prompt": "Synthetic prompt"},
+            blocking=True,
+            return_response=True,
+            context=Context(user_id=admin.id),
+        )
+    assert error.value.translation_key == "rate_limited"
+    client.async_generate_video.assert_awaited_once()
+
+
+async def test_diagnostics_include_only_supported_settings(installed):
+    """Keep credentials, instructions and titles out of exported diagnostics."""
+    from custom_components.spacexsi.diagnostics import (
+        async_get_config_entry_diagnostics,
+    )
+
+    hass, _, _, _, _, entry_id = installed
+    entry = hass.config_entries.async_get_entry(entry_id)
+    diagnostics_entry = Mock(
+        version=entry.version,
+        minor_version=entry.minor_version,
+        state=entry.state,
+        runtime_data=entry.runtime_data,
+        data=entry.data,
+        title="Private account title",
+        subentries={
+            "legacy": Mock(
+                subentry_type="conversation",
+                title="Private agent title",
+                data={
+                    "model": "test-model",
+                    "prompt": "Private instructions",
+                    CONF_LLM_HASS_API: "assist",
+                    "web_search": True,
+                },
+            ),
+            "decisions": Mock(
+                subentry_type="ai_task_data",
+                data={"model": "test-model", "enable_decisions": True},
+            ),
+        },
+    )
+    result = await async_get_config_entry_diagnostics(hass, diagnostics_entry)
+    assert result["models"] == ("test-model",)
+    assert result["subentries"] == [
+        {
+            "subentry_type": "conversation",
+            "data": {"model": "test-model", "web_search": True},
+            "llm_api_count": 1,
+        },
+        {
+            "subentry_type": "ai_task_data",
+            "data": {"model": "test-model", "enable_decisions": True},
+            "llm_api_count": 0,
+        },
+    ]
+    serialized = json.dumps(result)
+    assert "synthetic" not in serialized and "Private" not in serialized
 
 
 async def test_signed_media_action(installed):

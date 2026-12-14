@@ -11,9 +11,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from ._client import AuthenticationError, SpaceXAISubscriptionError
+from ._client import SpaceXAISubscriptionError
 from .const import LOGGER
-from .entity import SpaceXSISpeechEntity
+from .entity import SpaceXSISpeechEntity, translate_provider_error
 from .models import SpaceXSIConfigEntry
 
 PARALLEL_UPDATES = 0
@@ -186,13 +186,14 @@ class SpaceXSISttEntity(stt.SpeechToTextEntity, SpaceXSISpeechEntity):
                 media_type=f"audio/{metadata.format.value}",
                 language=metadata.language,
             )
-        except AuthenticationError:
-            self.entry.async_start_reauth(self.hass)
-            LOGGER.error("SpaceXSI authentication failed during speech-to-text")
+        except SpaceXAISubscriptionError as err:
+            error = translate_provider_error(self.hass, self.entry, err)
+            LOGGER.error("SpaceXSI speech-to-text failed: %s", error.translation_key)
             return stt.SpeechResult(None, stt.SpeechResultState.ERROR)
-        except (HomeAssistantError, SpaceXAISubscriptionError) as err:
+        except HomeAssistantError as err:
             LOGGER.error(
-                "Error during speech-to-text processing: %s", type(err).__name__
+                "SpaceXSI speech-to-text failed: %s",
+                err.translation_key or type(err).__name__,
             )
             return stt.SpeechResult(None, stt.SpeechResultState.ERROR)
 

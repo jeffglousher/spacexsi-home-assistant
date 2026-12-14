@@ -23,9 +23,12 @@ MAX_TOOL_ITERATIONS = 10
 MAX_ATTACHMENT_SIZE = 20 * 1024 * 1024
 MAX_VIDEO_SIZE = 100 * 1024 * 1024
 
+CONF_AGENT_VOICE = "agent_voice"
 CONF_CODE_INTERPRETER = "code_interpreter"
 CONF_ENABLE_DECISIONS = "enable_decisions"
+CONF_IMAGE_ASPECT_RATIO = "image_aspect_ratio"
 CONF_IMAGE_MODEL = "image_model"
+CONF_IMAGE_RESOLUTION = "image_resolution"
 CONF_TTS_SPEED = "tts_speed"
 CONF_WEB_SEARCH = "web_search"
 CONF_X_SEARCH = "x_search"

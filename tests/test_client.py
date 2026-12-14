@@ -1346,6 +1346,27 @@ async def test_completion_logs_rejection_status_only(
 
 
 @pytest.mark.parametrize(
+    ("status", "expected"),
+    [(408, RequestTimeoutError), (503, ConnectionFailureError)],
+)
+async def test_completion_transient_http_failure(
+    client: SpaceXAISubscriptionClient,
+    sdk: MagicMock,
+    status: int,
+    expected: type[SpaceXAISubscriptionError],
+) -> None:
+    """Keep transient Responses HTTP failures distinct from rejected requests."""
+    response = Response(status, request=_REQUEST)
+    sdk.responses.create.side_effect = openai.APIStatusError(
+        "failed", response=response, body=None
+    )
+    with pytest.raises(expected):
+        await client.async_create_response(
+            "synthetic-token", model="grok-4.7", input_data=[], tools=[]
+        )
+
+
+@pytest.mark.parametrize(
     "response",
     [
         pytest.param(

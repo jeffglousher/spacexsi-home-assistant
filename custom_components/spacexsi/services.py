@@ -16,20 +16,14 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import selector, service
 from homeassistant.helpers.service import async_register_admin_service
 
-from ._client import (
-    AuthenticationError,
-    InvalidResponseError,
-    PermissionDeniedError,
-    SpaceXAISubscriptionError,
-)
+from ._client import SpaceXAISubscriptionError
 from .const import (
     DOMAIN,
-    LOGGER,
     RECOMMENDED_VIDEO_MODEL,
     SERVICE_GENERATE_VIDEO,
     SERVICE_PUBLISH_MEDIA,
 )
-from .entity import async_access_token
+from .entity import async_access_token, translate_provider_error
 from .media import async_persist_video, async_provider_image_url, async_publish_media
 from .models import SpaceXSIConfigEntry
 
@@ -89,28 +83,8 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 aspect_ratio=call.data.get(CONF_ASPECT_RATIO),
                 resolution=call.data.get(CONF_RESOLUTION),
             )
-        except AuthenticationError as err:
-            entry.async_start_reauth(hass)
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="invalid_auth",
-            ) from err
-        except InvalidResponseError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="invalid_response",
-            ) from err
-        except PermissionDeniedError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="not_entitled",
-            ) from err
         except SpaceXAISubscriptionError as err:
-            LOGGER.error("Error communicating with SpaceXSI: %s", type(err).__name__)
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="api_error",
-            ) from err
+            raise translate_provider_error(hass, entry, err) from err
         if not video.respect_moderation:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,

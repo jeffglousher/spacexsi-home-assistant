@@ -5,15 +5,22 @@ from homeassistant.const import CONF_MODEL
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
     HomeAssistantError,
-    OAuth2TokenRequestError,
     OAuth2TokenRequestReauthError,
 )
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity import Entity
 
-from ._client import AuthenticationError
-from .const import DOMAIN
-from .models import SpaceXSIConfigEntry
+from ._client import (
+    AuthenticationError,
+    ConnectionFailureError,
+    InvalidResponseError,
+    PermissionDeniedError,
+    RateLimitError,
+    RequestTimeoutError,
+    SpaceXAISubscriptionError,
+)
+from .const import DOMAIN, LOGGER
+from .models import SpaceXSIConfigEntry, token_update_lock
 
 
 def configured_model(entry: SpaceXSIConfigEntry, subentry: ConfigSubentry) -> str:
@@ -28,21 +35,43 @@ def configured_model(entry: SpaceXSIConfigEntry, subentry: ConfigSubentry) -> st
     return model
 
 
+def translate_provider_error(
+    hass: HomeAssistant, entry: SpaceXSIConfigEntry, error: SpaceXAISubscriptionError
+) -> HomeAssistantError:
+    """Turn a provider failure into an actionable Home Assistant message."""
+    match error:
+        case AuthenticationError():
+            entry.async_start_reauth(hass)
+            key = "invalid_auth"
+        case PermissionDeniedError():
+            key = "not_entitled"
+        case RateLimitError():
+            key = "rate_limited"
+        case RequestTimeoutError():
+            key = "request_timed_out"
+        case ConnectionFailureError():
+            key = "provider_unavailable"
+        case InvalidResponseError():
+            key = "invalid_response"
+        case _:
+            LOGGER.error("Error communicating with SpaceXSI: %s", type(error).__name__)
+            key = "api_error"
+    return HomeAssistantError(translation_domain=DOMAIN, translation_key=key)
+
+
 async def async_access_token(hass: HomeAssistant, entry: SpaceXSIConfigEntry) -> str:
     """Return a valid OAuth access token."""
     try:
-        await entry.runtime_data.oauth_session.async_ensure_token_valid()
+        async with token_update_lock(entry):
+            await entry.runtime_data.oauth_session.async_ensure_token_valid()
     except (AuthenticationError, OAuth2TokenRequestReauthError) as err:
         entry.async_start_reauth(hass)
         raise HomeAssistantError(
             translation_domain=DOMAIN,
             translation_key="invalid_auth",
         ) from err
-    except (OAuth2TokenRequestError, TimeoutError) as err:
-        raise HomeAssistantError(
-            translation_domain=DOMAIN,
-            translation_key="api_error",
-        ) from err
+    except TimeoutError as err:
+        raise translate_provider_error(hass, entry, RequestTimeoutError()) from err
     access_token = entry.runtime_data.oauth_session.token.get("access_token")
     if not isinstance(access_token, str) or not access_token:
         entry.async_start_reauth(hass)

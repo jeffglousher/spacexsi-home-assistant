@@ -21,16 +21,13 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from propcache.api import cached_property
 
 from ._client import (
-    AuthenticationError,
-    InvalidResponseError,
-    PermissionDeniedError,
     SpaceXAISubscriptionError,
     StreamingUnavailableError,
 )
 from ._client.const import HTTP_TIMEOUT, TTS_MAX_TEXT_LENGTH
 from ._client.speech_stream import async_reject_speech_redirect, async_stream_speech
 from .const import CONF_TTS_SPEED, DOMAIN, RECOMMENDED_TTS_SPEED
-from .entity import SpaceXSISpeechEntity
+from .entity import SpaceXSISpeechEntity, translate_provider_error
 from .models import SpaceXSIConfigEntry
 
 PARALLEL_UPDATES = 0
@@ -234,27 +231,8 @@ class SpaceXSITtsEntity(TextToSpeechEntity, SpaceXSISpeechEntity):
         """Report failures using Home Assistant's speech error messages."""
         try:
             yield
-        except AuthenticationError as err:
-            self.entry.async_start_reauth(self.hass)
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="invalid_auth",
-            ) from err
-        except InvalidResponseError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="invalid_response",
-            ) from err
-        except PermissionDeniedError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="not_entitled",
-            ) from err
         except SpaceXAISubscriptionError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="api_error",
-            ) from err
+            raise translate_provider_error(self.hass, self.entry, err) from err
 
 
 def _invalid_speech_text() -> HomeAssistantError:
