@@ -59,7 +59,11 @@ jobs:
           mcp_requirement=$(python -c 'import json; from importlib.resources import files; print(json.loads((files("homeassistant") / "components/mcp/manifest.json").read_text())["requirements"][0])')
           python -m pip install --constraint "$constraints" \
             "homeassistant==$version" "openai>=3.26.0,<4" gazetteer-matcher hassil home-assistant-intents \
-            ha-ffmpeg mutagen pymicro-vad pyspeex-noise "$mcp_requirement" "pytest==9.1.1" "pytest-asyncio==1.4.0"
+            ha-ffmpeg mutagen pymicro-vad pyspeex-noise aiohasupervisor numpy infrared-protocols rf-protocols \
+            "$mcp_requirement" "pytest==9.1.1" "pytest-asyncio==1.4.0"
+          if [[ "${{ matrix.channel }}" == dev ]]; then
+            python -c 'from homeassistant.components.assist_pipeline.vad import VoiceCommandSegmenter; from pymicro_vad import MicroVad; from custom_components.spacexsi.agent_audio import AUDIO_FEATURES; assert AUDIO_FEATURES'
+          fi
       - name: Exercise Assist, MCP, AI tasks, media and voice
         if: steps.core.outputs.requirement
         run: python -m pytest -q
