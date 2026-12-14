@@ -317,8 +317,9 @@ class SpaceXSIAITaskEntity(ai_task.AITaskEntity):
                 _prepare_attachments,
                 [(item.path, item.mime_type) for item in task.attachments],
             )
-        access_token = await async_access_token(self.hass, self.entry)
-        with self._handle_task_failure():
+        stats = self.entry.runtime_data.stats
+        with stats.turn(), self._handle_task_failure():
+            access_token = await async_access_token(self.hass, self.entry)
             response = await self.entry.runtime_data.client.async_create_response(
                 access_token,
                 model=model,
@@ -336,7 +337,8 @@ class SpaceXSIAITaskEntity(ai_task.AITaskEntity):
                 tools=[],
                 response_format=_evaluation_format(task.questions),
             )
-        return _parse_evaluation(task.questions, response.text)
+            stats.record(response)
+            return _parse_evaluation(task.questions, response.text)
 
     @override
     async def _async_generate_image(
