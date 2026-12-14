@@ -18,11 +18,13 @@ from custom_components.spacexsi._client import Completion, InvalidResponseError
 from custom_components.spacexsi.config_flow import _conversation_schema
 from custom_components.spacexsi.const import CONF_AGENT_VOICE
 from custom_components.spacexsi.conversation import SpaceXSIConversationEntity
+from custom_components.spacexsi.models import ResponseStats
 
 
 def _agent(**options):
     entry = Mock(entry_id="entry")
     entry.runtime_data.models = ("grok",)
+    entry.runtime_data.stats = ResponseStats()
     entry.runtime_data.oauth_session.async_ensure_token_valid = AsyncMock()
     entry.runtime_data.oauth_session.token = {"access_token": "test"}
     subentry = ConfigSubentry(

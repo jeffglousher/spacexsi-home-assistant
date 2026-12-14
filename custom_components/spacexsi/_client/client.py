@@ -700,7 +700,13 @@ def _parse_completion(response: Response, tools: Sequence[ResponseTool]) -> Comp
         )
     except (AttributeError, TypeError, ValueError) as err:
         raise InvalidResponseError from err
-    return Completion(text, tool_calls, output)
+    tokens = getattr(getattr(response, "usage", None), "total_tokens", None)
+    return Completion(
+        text,
+        tool_calls,
+        output,
+        tokens if type(tokens) is int and tokens >= 0 else None,
+    )
 
 
 async def _async_read_speech(response: ClientResponse) -> bytes:

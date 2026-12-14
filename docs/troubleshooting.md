@@ -1,5 +1,11 @@
 # Troubleshoot SpaceXSI
 
+## Check response performance
+
+Download diagnostics from the SpaceXSI integration entry. Under `responses`, compare completed, failed and cancelled turns, the last and total elapsed milliseconds, tool calls and streaming fallbacks. Timing includes tool calls. One turn can contain multiple provider responses. Token totals cover only responses with usage data, so check `responses_with_usage` against `responses` before estimating usage. These counters reset on entry reload or restart. They exclude speech, video and image generation and contain no prompts or replies.
+
+The `image_models` list comes from the account catalog at setup. If your model is missing, reload the entry to refresh it or enter a custom image model in the task settings.
+
 ## Installation or sign-in
 
 - **SpaceXSI is missing from Add integration.** Check that Home Assistant is at least 2026.12. If the Marketplace requests a restart, open **Settings → System → Repairs**. For a manual install, check the `custom_components/spacexsi/manifest.json` path in your configuration directory and restart.

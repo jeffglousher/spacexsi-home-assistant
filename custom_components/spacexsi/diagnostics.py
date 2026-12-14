@@ -1,5 +1,6 @@
 """Diagnostics for SpaceXSI."""
 
+from dataclasses import asdict
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntryState
@@ -39,6 +40,12 @@ async def async_get_config_entry_diagnostics(
     return {
         "entry_version": f"{entry.version}.{entry.minor_version}",
         "state": entry.state.value,
+        "responses": asdict(entry.runtime_data.stats)
+        if entry.state is ConfigEntryState.LOADED
+        else None,
+        "image_models": entry.runtime_data.image_models
+        if entry.state is ConfigEntryState.LOADED
+        else None,
         "models": entry.runtime_data.models
         if entry.state is ConfigEntryState.LOADED
         else None,

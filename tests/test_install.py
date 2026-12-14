@@ -135,6 +135,7 @@ async def test_install_and_upgrade(
             assert dict(entry.data["token"]) == token
             assert set(entry.subentries) == {row["subentry_id"] for row in subentries}
             assert entry.runtime_data.models == ("grok-fixture",)
+            assert entry.runtime_data.image_models == ("grok-imagine-image-2.0",)
             assert configured_model(entry, entry.subentries["test-0"]) == "grok-fixture"
             with pytest.raises(HomeAssistantError) as error:
                 configured_model(entry, entry.subentries["test-1"])

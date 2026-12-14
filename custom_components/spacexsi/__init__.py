@@ -77,9 +77,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: SpaceXSIConfigEntry) -> 
         async with token_update_lock(entry):
             await oauth_session.async_ensure_token_valid()
         client = create_client(hass)
-        models = response_models(
-            await client.async_list_models(oauth_session.token["access_token"])
-        )
+        catalog = await client.async_list_models(oauth_session.token["access_token"])
+        models = response_models(catalog)
         if not models:
             raise ConfigEntryNotReady(
                 translation_domain=DOMAIN,
@@ -104,7 +103,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: SpaceXSIConfigEntry) -> 
             translation_key="request_timed_out",
         ) from err
 
-    entry.runtime_data = SpaceXSIData(oauth_session, client, models)
+    entry.runtime_data = SpaceXSIData(
+        oauth_session,
+        client,
+        models,
+        tuple(model for model in catalog if model.startswith("grok-imagine-image")),
+    )
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     subentries = deepcopy(

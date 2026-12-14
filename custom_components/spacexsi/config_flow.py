@@ -462,7 +462,23 @@ class SpaceXSIEntitySubentryFlow(ConfigSubentryFlow):
                     ),
                     vol.Optional(
                         CONF_IMAGE_MODEL, default=RECOMMENDED_IMAGE_MODEL
-                    ): vol.All(str, vol.Strip, vol.Length(min=1)),
+                    ): vol.All(
+                        SelectSelector(
+                            SelectSelectorConfig(
+                                options=sorted(
+                                    {
+                                        RECOMMENDED_IMAGE_MODEL,
+                                        *entry.runtime_data.image_models,
+                                    }
+                                ),
+                                custom_value=True,
+                                mode=SelectSelectorMode.DROPDOWN,
+                            )
+                        ),
+                        str,
+                        vol.Strip,
+                        vol.Length(min=1),
+                    ),
                     vol.Optional(CONF_IMAGE_ASPECT_RATIO): SelectSelector(
                         SelectSelectorConfig(
                             options=IMAGE_RATIOS, mode=SelectSelectorMode.DROPDOWN

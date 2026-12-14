@@ -98,7 +98,9 @@ def _subentry_flow(
     flow.context = {"source": source, "subentry_id": "test-subentry"}
     flow.hass.config_entries.async_get_known_entry.return_value = SimpleNamespace(
         state=ConfigEntryState.LOADED,
-        runtime_data=SimpleNamespace(models=("grok-test",)),
+        runtime_data=SimpleNamespace(
+            models=("grok-test",), image_models=("grok-imagine-image-test",)
+        ),
         subentries={"test-subentry": SimpleNamespace(data=data)},
     )
     return flow
@@ -111,6 +113,9 @@ async def test_decisions_setting_on_creation_and_reconfigure() -> None:
     result = await addition.async_step_user()
     schema = result["data_schema"]
     assert schema(data)[CONF_ENABLE_DECISIONS] is False
+    assert (
+        schema(data | {"image_model": "custom-model"})["image_model"] == "custom-model"
+    )
     enabled = schema(data | {CONF_ENABLE_DECISIONS: True})
     created = await addition.async_step_init(enabled)
     assert created["data"][CONF_ENABLE_DECISIONS] is True

@@ -382,7 +382,8 @@ async def _async_handle_chat_log(
     cache_key = sha256(
         json_dumps((*scope, chat_log.conversation_id)).encode()
     ).hexdigest()
-    with _replay_history(chat_log, scope) as history:
+    stats = entry.runtime_data.stats
+    with stats.turn(), _replay_history(chat_log, scope) as history:
         await _async_prepare_attached_turn(hass, chat_log.content, history)
         _limit_replay_storage(hass)
         tools: list[ResponseTool] = []
@@ -414,6 +415,7 @@ async def _async_handle_chat_log(
                             ),
                         )
                     except StreamingUnavailableError:
+                        stats.stream_fallbacks += 1
                         stream_reply = False
                 if response is None:
                     response = await client.async_create_response(
@@ -431,6 +433,7 @@ async def _async_handle_chat_log(
             except SpaceXAISubscriptionError as err:
                 raise translate_provider_error(hass, entry, err) from err
 
+            stats.record(response)
             _limit_replay_storage(hass)
             if not chat_log.unresponded_tool_results:
                 return response

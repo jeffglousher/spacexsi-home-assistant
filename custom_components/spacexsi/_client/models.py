@@ -163,3 +163,4 @@ class Completion:
     text: str
     tool_calls: tuple[ToolCall, ...]
     output: tuple[ResponseItem, ...] = ()
+    total_tokens: int | None = None

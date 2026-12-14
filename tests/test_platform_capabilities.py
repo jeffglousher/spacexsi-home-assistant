@@ -112,7 +112,7 @@ async def test_preferred_task_and_admin_tool(installed):
         gen_data_entity_id=entities["ai_task"]
     )
     client.async_create_response = AsyncMock(
-        return_value=Completion("Suggested name", ())
+        return_value=Completion("Suggested name", (), total_tokens=12)
     )
     result = await hass.services.async_call(
         "ai_task",
@@ -122,6 +122,8 @@ async def test_preferred_task_and_admin_tool(installed):
         return_response=True,
     )
     assert result["data"] == "Suggested name"
+    entry = hass.config_entries.async_get_entry(installed[-1])
+    assert entry.runtime_data.stats.reported_tokens == 12
     admin = await hass.auth.async_create_user("Admin", group_ids=[GROUP_ID_ADMIN])
     tool = "config__get_config_entries"
     client.async_create_response = AsyncMock(
@@ -144,6 +146,10 @@ async def test_preferred_task_and_admin_tool(installed):
         item for item in second.kwargs["input_data"] if isinstance(item, ToolResult)
     )
     assert output.call_id == "list-entries"
+    assert entry.runtime_data.stats.tool_calls == 1
+    assert entry.runtime_data.stats.completed == 2
+    assert entry.runtime_data.stats.responses == 3
+    assert entry.runtime_data.stats.responses_with_usage == 1
     entries = json.loads(output.output)["data"]["result"]
     assert [(item["domain"], item["title"]) for item in entries] == [
         ("spacexsi", "Qualification account")
