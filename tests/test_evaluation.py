@@ -30,6 +30,7 @@ from custom_components.spacexsi._client import (
 from custom_components.spacexsi.ai_task import SpaceXSIAITaskEntity, _parse_evaluation
 from custom_components.spacexsi.config_flow import SpaceXSIEntitySubentryFlow
 from custom_components.spacexsi.const import CONF_ENABLE_DECISIONS
+from custom_components.spacexsi.models import ResponseStats
 
 QUESTIONS: dict[str, ai_task.EvaluationQuestion] = {
     "occupied": {"type": "noul", "instructions": "Is the room occupied?"},
@@ -53,10 +54,11 @@ def _ai_task_entity(*, enable_decisions: bool | None = None) -> SpaceXSIAITaskEn
     """Use the configured model with a synthetic session and provider."""
     entry = MagicMock()
     entry.runtime_data.models = ("grok-test",)
+    entry.runtime_data.stats = ResponseStats()
     entry.runtime_data.oauth_session.async_ensure_token_valid = AsyncMock()
     entry.runtime_data.oauth_session.token = {"access_token": "test-access"}
     entry.runtime_data.client.async_create_response = AsyncMock(
-        return_value=Completion(VALID_RESPONSE, ())
+        return_value=Completion(VALID_RESPONSE, (), total_tokens=17)
     )
     data = {CONF_MODEL: "grok-test"}
     if enable_decisions is not None:
@@ -204,6 +206,8 @@ async def test_evaluate_through_home_assistant(
             },
         }
     }
+    stats = entity.entry.runtime_data.stats
+    assert (stats.completed, stats.responses, stats.reported_tokens) == (1, 1, 17)
     request = entity.entry.runtime_data.client.async_create_response.await_args
     assert request.args == ("test-access",)
     assert request.kwargs["model"] == "grok-test"
