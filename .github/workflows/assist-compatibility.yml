@@ -4,6 +4,7 @@ on:
   schedule:
     - cron: "23 9 * * 1"
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -14,7 +15,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        channel: [stable, beta]
+        channel: [stable, beta, dev]
+    continue-on-error: ${{ matrix.channel == 'dev' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
@@ -33,23 +35,31 @@ jobs:
             curl --fail --silent --show-error --max-time 30 "https://version.home-assistant.io/$1.json" \
               | python -c 'import json, sys; print(json.load(sys.stdin)["homeassistant"]["default"])'
           }
+          if [[ "$CHANNEL" == dev ]]; then
+            sha=$(git ls-remote https://github.com/home-assistant/core.git refs/heads/dev | cut -f1)
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+            echo "Testing Core dev commit $sha"
+            echo "requirement=homeassistant @ https://github.com/home-assistant/core/archive/$sha.tar.gz" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           version=$(version_for "$CHANNEL")
           if [[ "$CHANNEL" == beta && "$version" == "$(version_for stable)" ]]; then
             echo "Beta matches stable ($version). The stable job covers both."
             exit 0
           fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "requirement=homeassistant==$version" >> "$GITHUB_OUTPUT"
       - name: Install Core and AI tool dependencies
-        if: steps.core.outputs.version
+        if: steps.core.outputs.requirement
         env:
-          version: ${{ steps.core.outputs.version }}
+          requirement: ${{ steps.core.outputs.requirement }}
         run: |
-          python -m pip install "homeassistant==$version"
+          python -m pip install "$requirement"
+          version=$(python -c 'from importlib.metadata import version; print(version("homeassistant"))')
           constraints=$(python -c 'from importlib.resources import files; print(files("homeassistant") / "package_constraints.txt")')
           mcp_requirement=$(python -c 'import json; from importlib.resources import files; print(json.loads((files("homeassistant") / "components/mcp/manifest.json").read_text())["requirements"][0])')
           python -m pip install --constraint "$constraints" \
             "homeassistant==$version" "openai>=3.26.0,<4" gazetteer-matcher hassil home-assistant-intents \
             ha-ffmpeg mutagen pymicro-vad pyspeex-noise "$mcp_requirement" "pytest==9.1.1" "pytest-asyncio==1.4.0"
       - name: Exercise Assist, MCP, AI tasks, media and voice
-        if: steps.core.outputs.version
+        if: steps.core.outputs.requirement
         run: python -m pytest -q

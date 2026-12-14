@@ -1,0 +1,75 @@
+name: Publish SpaceXSI
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact manifest version, for example 1.1.0b2 or 1.1.0
+        required: true
+        type: string
+      channel:
+        description: Marketplace release channel
+        type: choice
+        options: [beta, stable]
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: spacexsi-publish
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check version, release notes and channel
+        env:
+          VERSION: ${{ inputs.version }}
+          CHANNEL: ${{ inputs.channel }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(b[1-9][0-9]*)?$ ]]
+          [[ "$VERSION" == "$(jq -r .version custom_components/spacexsi/manifest.json)" ]]
+          test -s "docs/$VERSION.md"
+          if [[ "$CHANNEL" == stable ]]; then
+            [[ "$GITHUB_REF" == refs/heads/main && "$VERSION" != *b* ]]
+          else
+            [[ "$GITHUB_REF" == refs/heads/* && "$VERSION" == *b* ]]
+          fi
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$VERSION" --silent; then
+            echo "Tag already exists"
+            exit 1
+          fi
+  validate:
+    needs: preflight
+    uses: ./.github/workflows/validate.yml
+  compatibility:
+    needs: preflight
+    uses: ./.github/workflows/assist-compatibility.yml
+  publish:
+    needs: [validate, compatibility]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Tag the tested commit and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          args=(--prerelease --latest=false)
+          if [[ "$CHANNEL" == stable ]]; then
+            [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" == "$GITHUB_SHA" ]]
+            args=(--latest)
+          fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$VERSION" -f sha="$GITHUB_SHA"
+          gh release create "$VERSION" --verify-tag --title "SpaceXSI $VERSION" --notes-file "docs/$VERSION.md" "${args[@]}"

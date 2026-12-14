@@ -15,6 +15,10 @@ Keep live test records private. For a bug report, share the Home Assistant and S
 
 ## Publish a GitHub release
 
+For automated publishing, commit the manifest change and a release note in `docs/<version>.md`. Run **Actions → Publish SpaceXSI** on the candidate branch for beta or on main for stable. Enter the exact version and choose the channel. Validation and stable/beta compatibility must pass. The development job is advisory. If GitHub creates a tag but publication fails, verify the tag points at the validated commit before completing the release manually.
+
+For manual publication, follow these steps.
+
 1. Set a new `version` in `custom_components/spacexsi/manifest.json`. Raise the minimum in `hacs.json` only when older Core versions can no longer run the integration.
 2. Push the reviewed changes and check that **Validate** passes tests, hassfest and HACS validation on the release commit. Run **Home Assistant AI compatibility** for current stable and beta coverage. When both channels point to one build, that build runs once.
 3. In **Releases → Draft a new release**, target the tested commit and use exactly the manifest version as the tag. Put upgrade steps and minimum versions first. Publish the GitHub release with its notes. Marketplace uses GitHub's source archive for this layout.
