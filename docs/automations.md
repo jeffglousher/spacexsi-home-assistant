@@ -97,7 +97,9 @@ mode: single
 
 ## Generate or edit an image
 
-Use **Generate image** (`ai_task.generate_image`) with a prompt. To edit existing images, attach up to five JPEG, PNG, or WebP images, up to 20 MiB combined. On the AI Task entity, choose an **Image model** and optionally an **Image aspect ratio**. Leaving the ratio empty lets the model choose for a new image or follow the first reference when editing. **Image generation resolution** sets 1k or 2k for new images only. Higher resolutions can cost more. [Generate image action reference](https://www.home-assistant.io/actions/ai_task.generate_image/)
+Use **Generate image** (`ai_task.generate_image`) with a prompt. To edit existing images, attach up to five JPEG, PNG, or WebP images, up to 20 MiB combined. On the AI Task entity, choose an **Image model** and optionally an **Image aspect ratio**. Leaving the ratio empty lets the model choose for a new image or follow the first reference when editing. **Image generation resolution** sets 1k or 2k for new images only.
+
+Image editing and generation at either resolution can use paid credits. Higher resolutions can cost more. [Check your account’s limits](configure.md#manage-usage-and-costs) before automating these actions. [Generate image action reference](https://www.home-assistant.io/actions/ai_task.generate_image/)
 
 ## Evaluate information for a decision
 

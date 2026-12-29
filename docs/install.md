@@ -6,8 +6,8 @@ You need **Home Assistant 2026.12 or newer**, a Home Assistant administrator acc
 
 1. In **Settings → Marketplace**, search for **Grok** and select **SpaceXSI (Grok)**. Older releases may still appear as **SpaceXSI**.
 2. If it is absent from search, select **Add from link** and enter `jeffglousher/spacexsi-home-assistant`. Follow the prompt to connect GitHub if one appears. If prompted for a content type, choose **Integration**. Select **Add**, then open the SpaceXSI page.
-3. Select **Install**. If Home Assistant asks for a restart, use the repair under **Settings → System → Repairs**.
-4. [Sign in to Grok and configure an assistant](configure.md). The Marketplace's GitHub connection is for downloading custom repositories. SpaceXSI asks for your Grok account separately.
+3. Select **Install**. Home Assistant may open setup immediately. If it requests a restart, use the repair under **Settings → System → Repairs**.
+4. If setup is closed, search for **Grok** under **Settings → Devices & services → Add integration**. [Sign in to Grok and configure an assistant](configure.md#sign-in). The Marketplace uses GitHub to download the integration. Your Grok sign-in is separate.
 
 Home Assistant 2026.12 uses the Marketplace. If you upgraded from HACS, check **Settings → Marketplace** for the repositories Home Assistant migrated. [Home Assistant Marketplace guide](https://www.home-assistant.io/integrations/marketplace/#coming-from-hacs)
 
