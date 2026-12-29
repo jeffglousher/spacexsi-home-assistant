@@ -160,7 +160,7 @@ async def test_structured_suggestions(installed):
     """Validate the preferred task through the action used by automations."""
     from custom_components.spacexsi._client import Completion
 
-    hass, client, entities, *_ = installed
+    hass, client, entities, _, _, entry_id = installed
     hass.data[DATA_PREFERENCES].async_set_preferences(
         gen_data_entity_id=entities["ai_task"]
     )
@@ -203,6 +203,9 @@ async def test_structured_suggestions(installed):
         with pytest.raises(HomeAssistantError) as error:
             await suggest(invalid)
         assert error.value.translation_key == "invalid_structured_response"
+    stats = hass.config_entries.async_get_entry(entry_id).runtime_data.stats
+    assert stats.failed == 7
+    assert stats.completed >= 1
 
 
 async def test_provider_tools_follow_the_agent_opt_in(installed):

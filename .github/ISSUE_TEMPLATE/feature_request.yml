@@ -1,0 +1,25 @@
+name: Suggest a feature
+description: Describe what you want to do in Home Assistant.
+body:
+  - type: markdown
+    attributes:
+      value: This is public. Use fictional examples and leave out private details, credentials and media.
+  - type: textarea
+    id: goal
+    attributes:
+      label: What would you like to accomplish?
+      description: Give an example of an Assist request, automation or setup choice.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What should Home Assistant do?
+      description: Describe the result and how you would know it worked.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What have you tried so far?
+      description: Mention any workarounds, affected models or relevant provider documentation.

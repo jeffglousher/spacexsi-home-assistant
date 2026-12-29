@@ -28,6 +28,7 @@ from ._client import (
     PermissionDeniedError,
     SpaceXAISubscriptionClient,
     SpaceXAISubscriptionError,
+    UpgradeRequiredError,
 )
 from ._client.const import GROK_CLI_OAUTH_CLIENT_ID
 from .const import AUTH_IMPLEMENTATION, DOMAIN
@@ -86,6 +87,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: SpaceXSIConfigEntry) -> 
             )
     except (AuthenticationError, OAuth2TokenRequestReauthError, KeyError) as err:
         raise ConfigEntryAuthFailed from err
+    except UpgradeRequiredError as err:
+        raise ConfigEntryError(
+            translation_domain=DOMAIN,
+            translation_key="upgrade_required",
+        ) from err
     except PermissionDeniedError as err:
         raise ConfigEntryError(
             translation_domain=DOMAIN,

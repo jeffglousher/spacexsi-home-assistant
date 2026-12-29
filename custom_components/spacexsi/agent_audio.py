@@ -3,7 +3,8 @@
 import asyncio
 import io
 import wave
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, AsyncIterable
+from typing import Protocol
 
 from homeassistant.components import conversation, stt, tts
 from homeassistant.core import HomeAssistant
@@ -15,6 +16,25 @@ from .const import DOMAIN
 from .entity import async_access_token, translate_provider_error
 from .models import SpaceXSIConfigEntry
 from .stt import SUPPORTED_LANGUAGES, _add_wav_header
+from .tts import SUPPORTED_LANGUAGES as TTS_LANGUAGES
+
+
+class AudioInput(Protocol):
+    """Subset of the optional Assist audio interface used here."""
+
+    pcm_format: tts.PcmFormat
+    stream: AsyncIterable[bytes]
+
+    def async_end_input(self) -> None: ...
+
+
+class AudioOutput(Protocol):
+    """Output stream provided by compatible Assist pipelines."""
+
+    def async_set_response_audio_stream(
+        self, fmt: tts.PcmFormat, stream: AsyncGenerator[bytes], /
+    ) -> None: ...
+
 
 # The December release has separate STT and TTS platforms only. The agent
 # pipeline also needs the voice detector installed by Assist Pipeline.
@@ -29,12 +49,12 @@ if hasattr(conversation, "ConversationAudioInput") and hasattr(
         pass
     else:
         AUDIO_FEATURES = (
-            conversation.ConversationEntityFeature.AUDIO_INPUT
-            | conversation.ConversationEntityFeature.AUDIO_OUTPUT
+            conversation.ConversationEntityFeature["AUDIO_INPUT"]
+            | conversation.ConversationEntityFeature["AUDIO_OUTPUT"]
         )
 
 
-async def _read_command(audio: conversation.ConversationAudioInput) -> bytes:
+async def _read_command(audio: AudioInput) -> bytes:
     """Find one utterance in the open-ended 16 kHz mono Assist stream."""
     fmt = audio.pcm_format
     if (fmt.sample_rate, fmt.sample_width, fmt.channels) != (16000, 2, 1):
@@ -61,7 +81,7 @@ async def _read_command(audio: conversation.ConversationAudioInput) -> bytes:
 async def async_transcribe_turn(
     hass: HomeAssistant,
     entry: SpaceXSIConfigEntry,
-    audio: conversation.ConversationAudioInput,
+    audio: AudioInput,
     language: str,
 ) -> str:
     """Stop the microphone before sending a complete command to Grok."""
@@ -121,19 +141,22 @@ def _decode_speech(data: bytes) -> tuple[tts.PcmFormat, bytes]:
 async def async_speak_turn(
     hass: HomeAssistant,
     entry: SpaceXSIConfigEntry,
-    output: conversation.ConversationAudioOutput,
+    output: AudioOutput,
     voice: str,
     text: str,
+    language: str = "auto",
 ) -> None:
     """Send only the final answer, once, after all tool calls finish."""
     if not text.strip() or len(text) > TTS_MAX_TEXT_LENGTH:
         return
+    if language not in TTS_LANGUAGES:
+        language = language.partition("-")[0]
     try:
         wav = await entry.runtime_data.client.async_synthesize_speech(
             await async_access_token(hass, entry),
             text=text,
             voice_id=voice,
-            language="auto",
+            language=language if language in TTS_LANGUAGES else "auto",
             codec="wav",
         )
         fmt, samples = await hass.async_add_executor_job(_decode_speech, wav)

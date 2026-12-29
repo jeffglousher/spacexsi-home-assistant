@@ -37,5 +37,9 @@ class RateLimitError(SpaceXAISubscriptionError):
     """SpaceXAI rate limited the request."""
 
 
+class UpgradeRequiredError(SpaceXAISubscriptionError):
+    """The provider no longer accepts this client version."""
+
+
 class RequestTimeoutError(SpaceXAISubscriptionError):
     """A SpaceXAI request timed out."""

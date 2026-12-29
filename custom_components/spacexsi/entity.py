@@ -5,6 +5,7 @@ from homeassistant.const import CONF_MODEL
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
     HomeAssistantError,
+    OAuth2TokenRequestBaseError,
     OAuth2TokenRequestReauthError,
 )
 from homeassistant.helpers import device_registry as dr
@@ -18,6 +19,7 @@ from ._client import (
     RateLimitError,
     RequestTimeoutError,
     SpaceXAISubscriptionError,
+    UpgradeRequiredError,
 )
 from .const import DOMAIN, LOGGER
 from .models import SpaceXSIConfigEntry, token_update_lock
@@ -26,7 +28,7 @@ from .models import SpaceXSIConfigEntry, token_update_lock
 def configured_model(entry: SpaceXSIConfigEntry, subentry: ConfigSubentry) -> str:
     """Return the selected model or report that this agent needs reconfiguration."""
     model = subentry.data[CONF_MODEL]
-    if model not in entry.runtime_data.models:
+    if not isinstance(model, str) or model not in entry.runtime_data.models:
         raise HomeAssistantError(
             translation_domain=DOMAIN,
             translation_key="model_unavailable",
@@ -40,6 +42,8 @@ def translate_provider_error(
 ) -> HomeAssistantError:
     """Turn a provider failure into an actionable Home Assistant message."""
     match error:
+        case UpgradeRequiredError():
+            key = "upgrade_required"
         case AuthenticationError():
             entry.async_start_reauth(hass)
             key = "invalid_auth"
@@ -70,6 +74,8 @@ async def async_access_token(hass: HomeAssistant, entry: SpaceXSIConfigEntry) ->
             translation_domain=DOMAIN,
             translation_key="invalid_auth",
         ) from err
+    except OAuth2TokenRequestBaseError as err:
+        raise translate_provider_error(hass, entry, ConnectionFailureError()) from err
     except TimeoutError as err:
         raise translate_provider_error(hass, entry, RequestTimeoutError()) from err
     access_token = entry.runtime_data.oauth_session.token.get("access_token")

@@ -39,6 +39,7 @@ from ._client import (
     RequestTimeoutError,
     SpaceXAISubscriptionClient,
     SpaceXAISubscriptionError,
+    UpgradeRequiredError,
 )
 from .const import (
     AUTH_IMPLEMENTATION,
@@ -152,7 +153,7 @@ class SpaceXSIConfigFlow(ConfigFlow, domain=DOMAIN):
         self._device: DeviceAuthorization | None = None
         self._login_task: asyncio.Task[OAuthToken] | None = None
         self._token: dict[str, Any] | None = None
-        self._account_name = "SpaceXSI"
+        self._account_name = "SpaceXSI (Grok)"
         self._models: tuple[str, ...] = ()
 
     async def async_step_reauth(
@@ -178,6 +179,8 @@ class SpaceXSIConfigFlow(ConfigFlow, domain=DOMAIN):
             try:
                 self._client = create_client(self.hass)
                 self._device = await self._client.async_request_device_authorization()
+            except UpgradeRequiredError:
+                return self.async_abort(reason="upgrade_required")
             except AuthenticationError:
                 return self.async_abort(reason="invalid_auth")
             except PermissionDeniedError:
@@ -196,6 +199,10 @@ class SpaceXSIConfigFlow(ConfigFlow, domain=DOMAIN):
             login_task = self._login_task
             self._login_task = None
             if error := login_task.exception():
+                if isinstance(error, UpgradeRequiredError):
+                    return self.async_show_progress_done(
+                        next_step_id="upgrade_required"
+                    )
                 if isinstance(error, AuthorizationDeniedError):
                     self._device = None
                     return self.async_show_progress_done(next_step_id="device_denied")
@@ -241,6 +248,8 @@ class SpaceXSIConfigFlow(ConfigFlow, domain=DOMAIN):
         assert self._token is not None
         try:
             await self._async_validate_account()
+        except UpgradeRequiredError:
+            return self.async_abort(reason="upgrade_required")
         except AuthenticationError:
             return self.async_abort(reason="invalid_auth")
         except PermissionDeniedError:
@@ -327,6 +336,12 @@ class SpaceXSIConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_show_form(step_id="device_denied")
         return await self.async_step_user()
 
+    async def async_step_upgrade_required(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Finish the progress screen without asking for another code."""
+        return self.async_abort(reason="upgrade_required")
+
     async def async_step_device_invalid_auth(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -374,7 +389,7 @@ class SpaceXSIConfigFlow(ConfigFlow, domain=DOMAIN):
             self._abort_if_unique_id_mismatch(reason="wrong_account")
             return
         self._abort_if_unique_id_configured()
-        self._account_name = account.name or account.email or "SpaceXSI"
+        self._account_name = account.name or account.email or "SpaceXSI (Grok)"
         self._models = response_models(
             await self._client.async_list_models(access_token)
         )
@@ -436,6 +451,10 @@ class SpaceXSIEntitySubentryFlow(ConfigSubentryFlow):
                 data=options,
             )
 
+        # A retired model is not a valid suggestion. Require an explicit choice
+        # instead of silently switching the agent or its usage costs.
+        if self.options.get(CONF_MODEL) not in entry.runtime_data.models:
+            self.options.pop(CONF_MODEL, None)
         if self._is_conversation:
             hass_apis = [
                 SelectOptionDict(label=api.name, value=api.id)

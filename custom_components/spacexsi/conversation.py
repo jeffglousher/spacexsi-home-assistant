@@ -48,7 +48,7 @@ from .const import (
     MAX_TOOL_ITERATIONS,
 )
 from .entity import async_access_token, configured_model, translate_provider_error
-from .models import SpaceXSIConfigEntry
+from .models import ResponseStats, SpaceXSIConfigEntry
 
 PARALLEL_UPDATES = 0
 _MAX_RESPONSE_HISTORY_BYTES = 8 * 1024 * 1024
@@ -119,7 +119,11 @@ def _replay_history(
     histories = chat_log.hass.data.setdefault(_REPLAY_HISTORY, {})
     conversation_id = session.conversation_id
     if (previous := histories.pop(conversation_id, None)) is None:
-        session.async_on_cleanup(lambda: histories.pop(conversation_id, None))
+
+        def cleanup() -> None:
+            histories.pop(conversation_id, None)
+
+        session.async_on_cleanup(cleanup)
     history = (
         previous if previous and previous.scope == scope else _ReplayHistory(scope)
     )
@@ -184,7 +188,7 @@ def _convert_content(
             messages.extend(response[0])
             continue
         if (attached_turn := history.attachments.get(id(content))) is not None:
-            messages.append(Message("user", content.content, attached_turn[1]))
+            messages.append(Message("user", content.content or "", attached_turn[1]))
         elif content.content:
             role: Literal["user", "assistant", "system", "developer"] = content.role
             if role == "system":
@@ -319,6 +323,8 @@ async def _add_streamed_response(
     agent_id: str,
     history: _ReplayHistory,
     stream: AsyncGenerator[str | Completion],
+    stats: ResponseStats,
+    mark_text: Callable[[], None] | None = None,
 ) -> Completion:
     """Relay text deltas and publish tools only after a complete response."""
     completion: Completion | None = None
@@ -328,6 +334,8 @@ async def _add_streamed_response(
         text_chunks: list[str] = []
         async for part in stream:
             if isinstance(part, str):
+                if part and mark_text:
+                    mark_text()
                 if not text_chunks:
                     yield {"role": "assistant"}
                 text_chunks.append(part)
@@ -335,6 +343,10 @@ async def _add_streamed_response(
                 continue
 
             completion = part
+            # Usage is incurred even if Home Assistant later rejects a tool call.
+            stats.record(part)
+            if part.text and mark_text:
+                mark_text()
             if not text_chunks:
                 async for delta in _transform_response(part, history):
                     yield delta
@@ -371,6 +383,7 @@ async def _async_handle_chat_log(
     chat_log: conversation.ChatLog,
     agent_id: str,
     *,
+    mark_text: Callable[[], None],
     response_format: ResponseFormat | None = None,
     builtin_tools: Sequence[BuiltinTool] = (),
     stream_reply: bool = False,
@@ -383,7 +396,7 @@ async def _async_handle_chat_log(
         json_dumps((*scope, chat_log.conversation_id)).encode()
     ).hexdigest()
     stats = entry.runtime_data.stats
-    with stats.turn(), _replay_history(chat_log, scope) as history:
+    with _replay_history(chat_log, scope) as history:
         await _async_prepare_attached_turn(hass, chat_log.content, history)
         _limit_replay_storage(hass)
         tools: list[ResponseTool] = []
@@ -413,6 +426,8 @@ async def _async_handle_chat_log(
                                 tools=tools,
                                 prompt_cache_key=cache_key,
                             ),
+                            stats,
+                            mark_text,
                         )
                     except StreamingUnavailableError:
                         stats.stream_fallbacks += 1
@@ -426,6 +441,9 @@ async def _async_handle_chat_log(
                         response_format=response_format,
                         prompt_cache_key=cache_key,
                     )
+                    stats.record(response)
+                    if response.text:
+                        mark_text()
                     async for _content in chat_log.async_add_delta_content_stream(
                         agent_id, _transform_response(response, history)
                     ):
@@ -433,7 +451,6 @@ async def _async_handle_chat_log(
             except SpaceXAISubscriptionError as err:
                 raise translate_provider_error(hass, entry, err) from err
 
-            stats.record(response)
             _limit_replay_storage(hass)
             if not chat_log.unresponded_tool_results:
                 return response
@@ -521,11 +538,16 @@ class SpaceXSIConversationEntity(
                 user_input.extra_system_prompt,
             )
         except conversation.ConverseError as err:
+            if (
+                self._voice
+                and (audio := getattr(user_input, "audio", None)) is not None
+            ):
+                audio.async_end_input()
             return err.as_conversation_result()
 
-        if self._voice and user_input.audio is not None:
+        if self._voice and (audio := getattr(user_input, "audio", None)) is not None:
             transcript = await agent_audio.async_transcribe_turn(
-                self.hass, self.entry, user_input.audio, user_input.language
+                self.hass, self.entry, audio, user_input.language
             )
             if not transcript:
                 return conversation.ConversationResult(
@@ -537,30 +559,36 @@ class SpaceXSIConversationEntity(
             )
 
         builtin_tools = [
-            BuiltinTool(tool)
+            tool
             for option, tool in (
-                (CONF_WEB_SEARCH, "web_search"),
-                (CONF_X_SEARCH, "x_search"),
-                (CONF_CODE_INTERPRETER, "code_interpreter"),
+                (CONF_WEB_SEARCH, BuiltinTool("web_search")),
+                (CONF_X_SEARCH, BuiltinTool("x_search")),
+                (CONF_CODE_INTERPRETER, BuiltinTool("code_interpreter")),
             )
             if self.subentry.data.get(option)
         ]
-        reply = await _async_handle_chat_log(
-            self.entry,
-            self.subentry,
-            chat_log,
-            self.entity_id,
-            builtin_tools=builtin_tools,
-            stream_reply=chat_log.delta_listener is not None,
-        )
-        if self._voice and user_input.audio_output is not None:
+        with self.entry.runtime_data.stats.turn() as mark_text:
+            reply = await _async_handle_chat_log(
+                self.entry,
+                self.subentry,
+                chat_log,
+                self.entity_id,
+                mark_text=mark_text,
+                builtin_tools=builtin_tools,
+                stream_reply=chat_log.delta_listener is not None,
+            )
+        if (
+            self._voice
+            and (output := getattr(user_input, "audio_output", None)) is not None
+        ):
             try:
                 await agent_audio.async_speak_turn(
                     self.hass,
                     self.entry,
-                    user_input.audio_output,
+                    output,
                     self._voice,
                     reply.text,
+                    user_input.language,
                 )
             except HomeAssistantError as err:
                 # Tool actions can already have completed. Return the transcript

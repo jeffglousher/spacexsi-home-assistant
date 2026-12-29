@@ -3,12 +3,13 @@
     "abort": {
       "already_configured": "Account is already configured",
       "invalid_auth": "Invalid authentication",
-      "not_entitled": "The signed-in account cannot access the SpaceXSI subscription API. Confirm that the account has an eligible subscription.",
+      "not_entitled": "Grok declined access for this account. Check the account and its plan before trying again.",
       "reauth_successful": "Re-authentication was successful",
-      "wrong_account": "The signed-in account does not match this SpaceXSI integration."
+      "wrong_account": "The signed-in account does not match this SpaceXSI integration.",
+      "upgrade_required": "Grok requires a newer client (HTTP 426). Check for a SpaceXSI update in the Marketplace. If you already have the latest release, report the version error to the integration maintainer."
     },
     "progress": {
-      "wait_for_device": "To sign in, open the [Grok sign-in page]({verification_uri}). If the code is not filled in automatically, enter:\n\n```\n{user_code}\n```\n\nHome Assistant will continue automatically after you finish signing in."
+      "wait_for_device": "This community integration connects to your Grok account. Approval grants profile and email access, token refresh, Grok CLI and API access, and permission to read and write Grok conversations and workspaces. Home Assistant stores the tokens. Device control is a separate choice in the assistant settings.\n\nTo sign in, open the [Grok sign-in page]({verification_uri}). If the code is not filled in automatically, enter:\n\n```\n{user_code}\n```\n\nHome Assistant will continue automatically after you finish signing in."
     },
     "step": {
       "conversation": {
@@ -29,7 +30,8 @@
           "prompt": "Instructions for how the agent should respond. This can be a template.",
           "web_search": "Allow Grok to search the web and browse pages.",
           "x_search": "Allow Grok to search public posts and profiles on X."
-        }
+        },
+        "description": "Device control is suggested. It lets Grok control devices you expose to Assist. Clear AI tools for a chat-only assistant."
       },
       "device_connection_error": {
         "description": "SpaceXSI could not be reached. Select Submit to try again."
@@ -204,7 +206,7 @@
       "message": "No Grok models are available for the signed-in account."
     },
     "not_entitled": {
-      "message": "The signed-in account cannot access the SpaceXSI subscription API. Confirm that the account has an eligible subscription."
+      "message": "Grok declined access for this account. Check the account and its plan before trying again."
     },
     "provider_unavailable": {
       "message": "Grok is temporarily unreachable. Check your internet connection and try again shortly."
@@ -241,6 +243,9 @@
     },
     "video_moderated": {
       "message": "SpaceXSI did not return a video that passed its moderation controls."
+    },
+    "upgrade_required": {
+      "message": "Grok requires a newer client (HTTP 426). Check for a SpaceXSI update in the Marketplace. If you already have the latest release, report the version error to the integration maintainer."
     }
   },
   "services": {

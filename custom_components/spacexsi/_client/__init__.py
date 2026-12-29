@@ -12,6 +12,7 @@ from .errors import (
     RequestTimeoutError,
     SpaceXAISubscriptionError,
     StreamingUnavailableError,
+    UpgradeRequiredError,
 )
 from .models import (
     Account,
@@ -60,4 +61,5 @@ __all__ = [
     "Tool",
     "ToolCall",
     "ToolResult",
+    "UpgradeRequiredError",
 ]

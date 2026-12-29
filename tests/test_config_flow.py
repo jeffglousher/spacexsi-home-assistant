@@ -4,7 +4,7 @@ import asyncio
 import shutil
 from pathlib import Path
 from time import time
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
 from homeassistant import loader
@@ -17,10 +17,15 @@ from custom_components import spacexsi
 from custom_components.spacexsi import config_flow
 from custom_components.spacexsi._client import (
     Account,
+    AuthenticationError,
+    AuthorizationDeniedError,
     ConnectionFailureError,
     DeviceAuthorization,
     DeviceAuthorizationExpiredError,
+    InvalidResponseError,
     OAuthToken,
+    PermissionDeniedError,
+    UpgradeRequiredError,
 )
 
 
@@ -77,6 +82,8 @@ async def setup_flow(
 @pytest.mark.parametrize(
     ("failure", "step", "reuses_code"),
     [
+        (AuthorizationDeniedError, "device_denied", False),
+        (InvalidResponseError, "device_connection_error", False),
         (DeviceAuthorizationExpiredError, "device_timeout", False),
         (ConnectionFailureError, "device_connection_error", True),
     ],
@@ -186,3 +193,122 @@ async def test_entry_setup_recovers_from_provider_outage(setup_flow) -> None:
     assert entry.state is ConfigEntryState.LOADED
     assert set(entry.subentries) == agents
     client.async_request_device_authorization.assert_awaited_once()
+
+
+async def _start(hass, client, token):
+    """Let the flow manager process a device authorization."""
+    flow = hass.config_entries.flow
+    client.async_poll_device_token = AsyncMock(return_value=token)
+    result = await flow.async_init("spacexsi", context={"source": "user"})
+    if result["type"] not in (
+        FlowResultType.SHOW_PROGRESS,
+        FlowResultType.SHOW_PROGRESS_DONE,
+    ):
+        return result
+    await hass.async_block_till_done()
+    return await flow.async_configure(result["flow_id"])
+
+
+@pytest.mark.parametrize("stage", ["request", "poll", "profile"])
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (AuthenticationError, "invalid_auth"),
+        (PermissionDeniedError, "not_entitled"),
+        (UpgradeRequiredError, "upgrade_required"),
+    ],
+)
+async def test_sign_in_abort_and_recovery(setup_flow, stage, error, reason):
+    """An explicit denial ends the attempt without creating an unusable entry."""
+    hass, client, token = setup_flow
+    manager = hass.config_entries.flow
+    if stage == "request":
+        client.async_request_device_authorization.side_effect = [
+            error(),
+            next(client.async_request_device_authorization.side_effect),
+        ]
+    if stage == "profile":
+        client.async_get_account.side_effect = [error(), Account("subject", None, None)]
+    if stage == "poll":
+        client.async_poll_device_token = AsyncMock(side_effect=error())
+        started = await manager.async_init("spacexsi", context={"source": "user"})
+        await hass.async_block_till_done()
+        result = await manager.async_configure(started["flow_id"])
+    else:
+        result = await _start(hass, client, token)
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == reason
+    assert not hass.config_entries.async_entries("spacexsi")
+    form = await _start(hass, client, token)
+    created = await manager.async_configure(form["flow_id"], {"model": "fixture-model"})
+    assert created["type"] is FlowResultType.CREATE_ENTRY
+    assert created["result"].unique_id == "subject"
+    assert created["result"].state is ConfigEntryState.LOADED
+
+
+async def test_retry_first_request_and_reject_duplicate(setup_flow):
+    hass, client, token = setup_flow
+    manager = hass.config_entries.flow
+    client.async_request_device_authorization.side_effect = [
+        ConnectionFailureError(),
+        *client.async_request_device_authorization.side_effect,
+    ]
+    retry = await _start(hass, client, token)
+    assert retry["step_id"] == "device_connection_error"
+    started = await manager.async_configure(retry["flow_id"], {})
+    await hass.async_block_till_done()
+    form = await manager.async_configure(started["flow_id"])
+    created = await manager.async_configure(
+        form["flow_id"], {"model": "fixture-model", "llm_hass_api": ["assist"]}
+    )
+    assert created["type"] is FlowResultType.CREATE_ENTRY
+    assert created["result"].unique_id == "subject"
+    duplicate = await _start(hass, client, token)
+    assert duplicate["reason"] == "already_configured"
+    assert len(hass.config_entries.async_entries("spacexsi")) == 1
+
+
+@pytest.mark.parametrize("kind", ["stt", "tts", "conversation", "ai_task_data"])
+async def test_subentry_needs_loaded_account(kind):
+    cls = (
+        config_flow.SpaceXSISpeechSubentryFlow
+        if kind in ("tts", "stt")
+        else config_flow.SpaceXSIEntitySubentryFlow
+    )
+    flow = cls()
+    flow.flow_id = "flow"
+    flow.hass = MagicMock()
+    flow.handler = ("entry", kind)
+    flow.context = {"source": "user"}
+    flow.hass.config_entries.async_get_known_entry.return_value.state = (
+        ConfigEntryState.SETUP_RETRY
+    )
+    assert (await flow.async_step_user())["reason"] == "entry_not_loaded"
+
+
+@pytest.mark.parametrize("kind", ["stt", "tts"])
+async def test_speech_subentry_round_trip(setup_flow, kind):
+    """Changing settings must retain the user-selected speech entity."""
+    hass, client, token = setup_flow
+    form = await _start(hass, client, token)
+    result = await hass.config_entries.flow.async_configure(
+        form["flow_id"], {"model": "fixture-model"}
+    )
+    entry = result["result"]
+    flows = hass.config_entries.subentries
+    key = (entry.entry_id, kind)
+    create = await flows.async_init(key, context={"source": "user"})
+    assert create["step_id"] == "init"
+    added = await flows.async_configure(create["flow_id"], {"name": "Kitchen"})
+    assert added["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    sid = next(s for s, v in entry.subentries.items() if v.title == "Kitchen")
+    update = await flows.async_init(
+        key, context={"source": "reconfigure", "subentry_id": sid}
+    )
+    settings = {"tts_speed": 1.3} if kind == "tts" else {}
+    saved = await flows.async_configure(update["flow_id"], settings)
+    assert saved["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done()
+    assert entry.subentries[sid].title == "Kitchen"
+    assert dict(entry.subentries[sid].data) == settings

@@ -1,0 +1,48 @@
+name: Report a problem
+description: Help reproduce a problem with setup, Assist, AI Tasks, speech or media.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This report is public. Use made-up examples. Leave out sign-in codes, tokens, account details, transcripts, private media and raw logs or diagnostics.
+        Check the [troubleshooting guide](https://github.com/jeffglousher/spacexsi-home-assistant/blob/main/docs/troubleshooting.md) first.
+  - type: input
+    id: versions
+    attributes:
+      label: Home Assistant Core and SpaceXSI versions
+      placeholder: "Core 2026.12.0, SpaceXSI 1.1.0, Marketplace"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where did it happen?
+      options:
+        - Installation or upgrade
+        - Sign-in or account
+        - Assist or device control
+        - Speech recognition or synthesis
+        - AI Tasks or Decisions
+        - Image or video
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model or speech provider, if relevant
+      description: Give the public model ID and whether this was typed or spoken.
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce this?
+      description: Include the last working version if you know it.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened and what did you expect?
+      description: Include the error code if available. For delays, include the timing counters from diagnostics.
+    validations:
+      required: true

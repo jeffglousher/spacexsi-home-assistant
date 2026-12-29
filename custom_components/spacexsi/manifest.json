@@ -1,13 +1,14 @@
 {
   "domain": "spacexsi",
-  "name": "SpaceXSI",
+  "name": "SpaceXSI (Grok)",
   "after_dependencies": [
     "assist_pipeline",
     "intent"
   ],
   "categories": [
     "ai_voice.ai_models",
-    "ai_voice.speech"
+    "ai_voice.speech",
+    "ai_voice.voice_assistants"
   ],
   "codeowners": [
     "@jeffglousher"
@@ -28,5 +29,5 @@
   "requirements": [
     "openai>=3.26.0,<4"
   ],
-  "version": "1.1.0b1"
+  "version": "1.1.0"
 }

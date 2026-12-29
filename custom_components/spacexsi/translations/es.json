@@ -1,0 +1,297 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "La cuenta ya está configurada.",
+      "invalid_auth": "Autenticación no válida",
+      "not_entitled": "Grok denegó el acceso a esta cuenta. Comprueba la cuenta y el plan antes de volver a intentarlo.",
+      "reauth_successful": "Se ha vuelto a autenticar la cuenta.",
+      "wrong_account": "La cuenta con la que has iniciado sesión no coincide con la de esta integración de SpaceXSI.",
+      "upgrade_required": "Grok requiere un cliente más reciente (HTTP 426). Busca una actualización de SpaceXSI en el Marketplace. Si ya tienes la última versión, informa del error de versión a quien mantiene la integración."
+    },
+    "progress": {
+      "wait_for_device": "Esta integración de la comunidad se conecta a tu cuenta de Grok. Al aprobar el acceso, autorizas la consulta de tu perfil y correo electrónico, la renovación de tokens, el uso de la CLI y la API de Grok y la lectura y escritura de conversaciones y espacios de trabajo de Grok. Home Assistant almacena los tokens. El control de dispositivos se elige por separado en la configuración del asistente.\n\nAbre la [página de inicio de sesión de Grok]({verification_uri}). Si el código no aparece automáticamente, introduce el siguiente código.\n\n```\n{user_code}\n```\n\nHome Assistant continuará automáticamente cuando inicies sesión."
+    },
+    "step": {
+      "conversation": {
+        "data": {
+          "agent_voice": "Voz directa (versión preliminar)",
+          "code_interpreter": "Intérprete de código",
+          "llm_hass_api": "Herramientas de IA",
+          "model": "Modelo",
+          "prompt": "Instrucciones",
+          "web_search": "Búsqueda en la web",
+          "x_search": "Búsqueda en X"
+        },
+        "data_description": {
+          "agent_voice": "Elige una voz para que Grok transcriba y hable cuando el asistente no tenga proveedores de voz. Borra la selección para usar proveedores independientes.",
+          "code_interpreter": "Permite que Grok ejecute código Python en un entorno aislado.",
+          "llm_hass_api": "El control de dispositivos solo accede a las entidades expuestas a Assist. Las herramientas de Home Assistant tienen acceso completo y solo están disponibles para los administradores.",
+          "model": "El modelo de Grok que usa este agente de conversación.",
+          "prompt": "Instrucciones sobre cómo debe responder el agente. Se puede usar una plantilla.",
+          "web_search": "Permite que Grok busque y consulte páginas web.",
+          "x_search": "Permite que Grok busque perfiles y publicaciones públicas en X."
+        },
+        "description": "Se sugiere el control de dispositivos. Permite a Grok controlar los dispositivos expuestos a Assist. Desmarca las herramientas de IA para usar solo el chat."
+      },
+      "device_connection_error": {
+        "description": "No se ha podido conectar con SpaceXSI. Pulsa Enviar para volver a intentarlo."
+      },
+      "device_denied": {
+        "description": "Se ha denegado el inicio de sesión. Pulsa Enviar para volver a intentarlo."
+      },
+      "device_timeout": {
+        "description": "El código ha caducado. Pulsa Enviar para volver a intentarlo."
+      },
+      "device_validation_error": {
+        "description": "No se ha podido validar la cuenta. Pulsa Enviar para volver a intentarlo."
+      },
+      "reauth_confirm": {
+        "description": "La sesión de SpaceXSI ya no es válida. Pulsa Enviar para volver a iniciarla."
+      },
+      "no_models_available": {
+        "description": "No hay modelos de Grok disponibles para esta cuenta. Pulsa Enviar para volver a intentarlo."
+      }
+    }
+  },
+  "config_subentries": {
+    "ai_task_data": {
+      "abort": {
+        "entry_not_loaded": "Carga SpaceXSI antes de añadir o reconfigurar una tarea de IA.",
+        "reconfigure_successful": "Se ha actualizado la configuración."
+      },
+      "entry_type": "Tarea de IA",
+      "initiate_flow": {
+        "reconfigure": "Reconfigurar tarea de IA",
+        "user": "Añadir tarea de IA"
+      },
+      "step": {
+        "init": {
+          "data": {
+            "enable_decisions": "Activar Decisiones experimentales",
+            "image_aspect_ratio": "Relación de aspecto",
+            "image_model": "Modelo de imagen",
+            "image_resolution": "Resolución de la imagen generada",
+            "model": "Modelo",
+            "name": "Nombre"
+          },
+          "data_description": {
+            "enable_decisions": "Permite que Evaluar envíe el estado y los archivos adjuntos a Grok para estimar probabilidades. Elige la entidad preferida por separado en Sistema → IA.",
+            "image_aspect_ratio": "Déjalo en blanco para usar el tamaño automático o el de la primera imagen de referencia al editar.",
+            "image_model": "Modelo de Grok Imagine para generar y editar imágenes.",
+            "image_resolution": "Solo para imágenes nuevas. Déjalo en blanco para usar la resolución predeterminada del modelo. Una mayor resolución puede costar más.",
+            "model": "Modelo de Grok para generar datos."
+          }
+        }
+      }
+    },
+    "conversation": {
+      "abort": {
+        "entry_not_loaded": "Carga SpaceXSI antes de añadir o reconfigurar un agente de conversación.",
+        "reconfigure_successful": "Se ha actualizado la configuración."
+      },
+      "entry_type": "Agente de conversación",
+      "initiate_flow": {
+        "reconfigure": "Reconfigurar agente de conversación",
+        "user": "Añadir agente de conversación"
+      },
+      "step": {
+        "init": {
+          "data": {
+            "agent_voice": "Voz directa (versión preliminar)",
+            "code_interpreter": "Intérprete de código",
+            "llm_hass_api": "Herramientas de IA",
+            "model": "Modelo",
+            "name": "Nombre",
+            "prompt": "Instrucciones",
+            "web_search": "Búsqueda en la web",
+            "x_search": "Búsqueda en X"
+          },
+          "data_description": {
+            "agent_voice": "Elige una voz para que Grok transcriba y hable cuando el asistente no tenga proveedores de voz. Borra la selección para usar proveedores independientes.",
+            "code_interpreter": "Permite que Grok ejecute código Python en un entorno aislado.",
+            "llm_hass_api": "El control de dispositivos solo accede a las entidades expuestas a Assist. Las herramientas de Home Assistant tienen acceso completo y solo están disponibles para los administradores.",
+            "model": "El modelo de Grok que usa este agente de conversación.",
+            "prompt": "Instrucciones sobre cómo debe responder el agente. Se puede usar una plantilla.",
+            "web_search": "Permite que Grok busque y consulte páginas web.",
+            "x_search": "Permite que Grok busque perfiles y publicaciones públicas en X."
+          }
+        }
+      }
+    },
+    "stt": {
+      "abort": {
+        "entry_not_loaded": "Carga SpaceXSI antes de añadir o reconfigurar un servicio de voz a texto.",
+        "reconfigure_successful": "Se ha actualizado la configuración."
+      },
+      "entry_type": "Voz a texto",
+      "initiate_flow": {
+        "reconfigure": "Reconfigurar servicio de voz a texto",
+        "user": "Añadir servicio de voz a texto"
+      },
+      "step": {
+        "init": {
+          "data": {
+            "name": "Nombre"
+          }
+        }
+      }
+    },
+    "tts": {
+      "abort": {
+        "entry_not_loaded": "Carga SpaceXSI antes de añadir o reconfigurar un servicio de texto a voz.",
+        "reconfigure_successful": "Se ha actualizado la configuración."
+      },
+      "entry_type": "Texto a voz",
+      "initiate_flow": {
+        "reconfigure": "Reconfigurar servicio de texto a voz",
+        "user": "Añadir servicio de texto a voz"
+      },
+      "step": {
+        "init": {
+          "data": {
+            "name": "Nombre",
+            "tts_speed": "Velocidad"
+          },
+          "data_description": {
+            "tts_speed": "Velocidad de la voz generada."
+          }
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "invalid_audio": {
+      "message": "La voz directa requiere audio PCM mono de 16 bits a 16 kHz."
+    },
+    "api_error": {
+      "message": "SpaceXSI ha devuelto un error al generar la respuesta."
+    },
+    "attachment_empty": {
+      "message": "El archivo adjunto {filename} está vacío."
+    },
+    "attachment_too_large": {
+      "message": "Al añadir {filename} se supera el límite de 20 MiB de archivos adjuntos."
+    },
+    "attachment_unavailable": {
+      "message": "No se ha podido leer el archivo adjunto {filename}."
+    },
+    "evaluation_inconclusive": {
+      "message": "Grok no ha podido responder a todas las preguntas con la información proporcionada."
+    },
+    "invalid_auth": {
+      "message": "SpaceXSI ha rechazado la sesión actual. Vuelve a autenticar la integración para iniciar sesión."
+    },
+    "invalid_media_reference": {
+      "message": "No se ha podido resolver el archivo multimedia seleccionado."
+    },
+    "invalid_response": {
+      "message": "SpaceXSI ha devuelto una respuesta no válida."
+    },
+    "invalid_structured_response": {
+      "message": "SpaceXSI ha devuelto datos estructurados no válidos."
+    },
+    "media_not_local": {
+      "message": "Solo se admiten archivos multimedia almacenados localmente en Home Assistant."
+    },
+    "media_too_large": {
+      "message": "El archivo supera el límite de {max_mb} MiB."
+    },
+    "no_media_directory": {
+      "message": "Home Assistant no tiene configurada una carpeta multimedia local."
+    },
+    "model_unavailable": {
+      "message": "El modelo de Grok {model} ya no está disponible. Recarga SpaceXSI para actualizar la lista y reconfigura el agente o la tarea de IA afectados."
+    },
+    "no_models_available": {
+      "message": "No hay modelos de Grok disponibles para la cuenta actual."
+    },
+    "not_entitled": {
+      "message": "Grok denegó el acceso a esta cuenta. Comprueba la cuenta y el plan antes de volver a intentarlo."
+    },
+    "provider_unavailable": {
+      "message": "Grok no está disponible temporalmente. Comprueba tu conexión a Internet y vuelve a intentarlo en breve."
+    },
+    "rate_limited": {
+      "message": "Grok está limitando las solicitudes de esta cuenta. Espera antes de volver a intentarlo."
+    },
+    "request_timed_out": {
+      "message": "Grok ha tardado demasiado en responder. Vuelve a intentarlo en breve."
+    },
+    "too_many_image_attachments": {
+      "message": "Se pueden editar hasta cinco imágenes de origen."
+    },
+    "tool_iteration_limit": {
+      "message": "SpaceXSI se ha detenido al alcanzar el límite de llamadas a herramientas."
+    },
+    "unsupported_attachment": {
+      "message": "Elige un archivo JPEG, PNG, WebP, ICO o PDF en lugar de {filename}."
+    },
+    "unsupported_image_attachment": {
+      "message": "Elige imágenes JPEG, PNG o WebP para editar."
+    },
+    "invalid_speech_text": {
+      "message": "Escribe el texto que quieres escuchar con un máximo de {limit} caracteres por mensaje."
+    },
+    "unsupported_media": {
+      "message": "El tipo de archivo multimedia seleccionado no es compatible."
+    },
+    "unsupported_video": {
+      "message": "SpaceXSI ha devuelto un archivo que no es un vídeo MP4 compatible."
+    },
+    "video_download_failed": {
+      "message": "No se ha podido guardar el vídeo generado en la carpeta multimedia de Home Assistant."
+    },
+    "video_moderated": {
+      "message": "SpaceXSI no ha devuelto un vídeo que cumpla sus criterios de moderación."
+    },
+    "upgrade_required": {
+      "message": "Grok requiere un cliente más reciente (HTTP 426). Busca una actualización de SpaceXSI en el Marketplace. Si ya tienes la última versión, informa del error de versión a quien mantiene la integración."
+    }
+  },
+  "services": {
+    "generate_video": {
+      "description": "Genera un vídeo de pago con Grok Imagine y lo guarda en el almacenamiento multimedia local con acceso autenticado.",
+      "fields": {
+        "aspect_ratio": {
+          "description": "Proporciones del fotograma de salida. Si se omite al crear un vídeo a partir de una imagen, se usan las proporciones de la imagen original.",
+          "name": "Relación de aspecto del vídeo"
+        },
+        "config_entry": {
+          "description": "Cuenta de SpaceXSI que se utilizará.",
+          "name": "Cuenta"
+        },
+        "duration": {
+          "description": "Duración del vídeo entre 1 y 15 segundos.",
+          "name": "Duración"
+        },
+        "image": {
+          "description": "Imagen local opcional para animar.",
+          "name": "Imagen de origen"
+        },
+        "model": {
+          "description": "Modelo de vídeo de Grok Imagine.",
+          "name": "Modelo"
+        },
+        "prompt": {
+          "description": "Descripción del vídeo que se generará.",
+          "name": "Instrucción"
+        },
+        "resolution": {
+          "description": "Resolución de salida solicitada.",
+          "name": "Resolución"
+        }
+      },
+      "name": "Generar vídeo"
+    },
+    "publish_media": {
+      "description": "Crea una URL firmada de duración limitada para un archivo multimedia local de Home Assistant.",
+      "fields": {
+        "media": {
+          "description": "Imagen o vídeo local al que se dará acceso temporal.",
+          "name": "Contenido multimedia"
+        }
+      },
+      "name": "Publicar contenido multimedia"
+    }
+  }
+}

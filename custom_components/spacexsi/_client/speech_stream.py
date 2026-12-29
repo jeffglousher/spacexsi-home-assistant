@@ -27,6 +27,7 @@ from .errors import (
     RequestTimeoutError,
     SpaceXAISubscriptionError,
     StreamingUnavailableError,
+    UpgradeRequiredError,
 )
 
 TTS_STREAM_URL = TTS_URL.replace("https://", "wss://", 1)
@@ -63,6 +64,8 @@ async def async_stream_speech(
             async for chunk in audio:
                 yield chunk
     except WSServerHandshakeError as err:
+        if err.status == HTTPStatus.UPGRADE_REQUIRED:
+            raise UpgradeRequiredError from err
         if err.status in (
             HTTPStatus.UNAUTHORIZED,
             HTTPStatus.FORBIDDEN,

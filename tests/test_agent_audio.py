@@ -120,7 +120,7 @@ async def test_spoken_turn(voice, tmp_path, monkeypatch, speech_failure):
             == "Hello"
         )
         client.async_synthesize_speech.assert_awaited_once_with(
-            "test", text="Hi!", voice_id="eve", language="auto", codec="wav"
+            "test", text="Hi!", voice_id="eve", language="en", codec="wav"
         )
         publish = user_input.audio_output.async_set_response_audio_stream
         if speech_failure:
@@ -163,3 +163,70 @@ async def test_invalid_audio(voice):
     audio.async_end_input.assert_called_once()
     with pytest.raises(InvalidResponseError):
         agent_audio._decode_speech(b"RIFF")
+
+
+async def test_reject_microphone_before_turn(voice, monkeypatch):
+    """A setup error must also release the microphone."""
+    voice.hass = Mock()
+    audio = _input(None)
+    request = Mock(audio=audio)
+    log = Mock()
+    error = conversation.ConverseError("unavailable", "fixture", Mock())
+    log.async_provide_llm_data = AsyncMock(side_effect=error)
+    monkeypatch.setattr(
+        conversation.ConverseError, "as_conversation_result", Mock(return_value=None)
+    )
+    await voice._async_handle_message(request, log)
+    audio.async_end_input.assert_called_once()
+
+
+async def test_recording_limit_and_transcription_failure(voice):
+    async def microphone(too_long):
+        yield b"x" * (16 * 32000 + 1 if too_long else 320)
+        yield bytes(320)
+
+    assert not await agent_audio._read_command(_input(microphone(True)))
+    hass = Mock(async_add_executor_job=AsyncMock(return_value=b"wav"))
+    voice.entry.runtime_data.client.async_transcribe = AsyncMock(
+        side_effect=InvalidResponseError
+    )
+    audio = _input(microphone(False))
+    with pytest.raises(HomeAssistantError) as caught:
+        await agent_audio.async_transcribe_turn(hass, voice.entry, audio, "en")
+    assert caught.value.translation_key == "invalid_response"
+    audio.async_end_input.assert_called_once()
+    await agent_audio.async_speak_turn(hass, voice.entry, Mock(), "eve", "  ")
+    voice.entry.runtime_data.client.async_synthesize_speech.assert_not_called()
+    wav = io.BytesIO()
+    with wave.open(wav, "wb") as target:
+        target.setparams((1, 2, 24000, 0, "NONE", ""))
+        target.writeframes(b"")
+    with pytest.raises(InvalidResponseError):
+        agent_audio._decode_speech(wav.getvalue())
+
+
+@pytest.mark.parametrize("detector", [True, False])
+def test_direct_voice_requires_core_and_detector(monkeypatch, detector):
+    """Load the optional feature with and without a voice detector dependency."""
+    import sys
+    from enum import IntFlag
+    from importlib.util import module_from_spec, spec_from_file_location
+    from types import ModuleType
+
+    class AgentFeatures(IntFlag):
+        AUDIO_INPUT = 2
+        AUDIO_OUTPUT = 4
+
+    for name in ("ConversationAudioInput", "ConversationAudioOutput"):
+        monkeypatch.setattr(conversation, name, object, raising=False)
+    monkeypatch.setattr(conversation, "ConversationEntityFeature", AgentFeatures)
+    vad = ModuleType("homeassistant.components.assist_pipeline.vad")
+    vad.VoiceCommandSegmenter = Mock()
+    monkeypatch.setitem(sys.modules, vad.__name__, vad)
+    micro = ModuleType("pymicro_vad")
+    micro.MicroVad = Mock()
+    monkeypatch.setitem(sys.modules, micro.__name__, micro if detector else None)
+    spec = spec_from_file_location(agent_audio.__name__, agent_audio.__file__)
+    preview = module_from_spec(spec)
+    spec.loader.exec_module(preview)
+    assert preview.AUDIO_FEATURES == (6 if detector else 0)
