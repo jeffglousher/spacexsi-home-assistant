@@ -39,6 +39,23 @@ On Core builds with conversation audio input and output and Assist voice detecti
 
 The agent detects the end of one spoken command locally, sends the recording to Grok for transcription, and runs the transcript through the same model and tools as a text turn. It sends the final answer to Grok for speech synthesis. This mode waits for the full answer before playback. For speech that starts during a long reply, use the separate streaming TTS provider. The Home Assistant Labs **Next-generation voice** setting controls wake-word processing separately.
 
+## Use two assistants on one account
+
+For a shared household assistant, keep **Device control** selected and expose the lights you want to use. Ask “Which lights are still on?” If the kitchen light and reading lamp are the only two on, try “Leave the reading lamp on and turn off the other one.” Open **Show details** to see the action Home Assistant took.
+
+For a second assistant that only drafts text, use the same account.
+
+1. Open **Settings → Devices & services → SpaceXSI (Grok)** and choose **Add conversation agent**. Name it **Writing helper**.
+2. Pick a model, clear **AI tools** and leave web search, X search and code execution off. Submit the form.
+3. Under **Settings → Voice assistants**, add an assistant named **Writing helper**. Select the new conversation agent. Turn off **Prefer handling commands locally** so local device commands do not run before the request reaches the agent.
+4. Open Assist, select **Writing helper** and ask it to draft a recycling reminder. In the same chat, ask for a shorter version. You can copy the result into a notification.
+
+| Household assistant | Writing helper |
+| --- | --- |
+| ![Assist checks two lights and turns off only the kitchen light](images/assist-lights.png) | ![A writing assistant shortens a recycling reminder](images/writing-helper.png) |
+
+These examples use demo devices and simulated Grok replies. In normal use, the writing assistant sends your text to Grok. Clearing its tools leaves the household assistant's permissions unchanged.
+
 ## Give agents access to tools
 
 Open the SpaceXSI entry in **Settings → Devices & services** to add or reconfigure a conversation agent. Every agent can have its own model, instructions, and tools while sharing the same Grok account.

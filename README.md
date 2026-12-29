@@ -4,6 +4,17 @@ Use your Grok account with Assist and AI Tasks. Give each assistant its own mode
 
 This community integration requires Home Assistant **2026.12 or later** and an eligible Grok account. It uses the Grok Build sign-in flow. Models, tools, limits and charges depend on your account. [Check account access](docs/configure.md#account-access).
 
+## What can you do with it?
+
+| Talk to your home with Assist | Build an automation with AI Tasks |
+| --- | --- |
+| Ask which lights are on, then tell Assist which one to leave on. | Turn a few readings into a [daily energy report](docs/automations.md#summarize-a-daily-energy-report) or a [household update](docs/automations.md#use-generated-text-in-a-script). |
+| ![Assist turns off the kitchen light and leaves the reading lamp on](docs/images/assist-lights.png) | ![Home Assistant notifications showing energy use and appliance status](docs/images/task-notifications.png) |
+
+These Home Assistant screenshots use fictional devices and simulated Grok replies.
+
+You can also [draft reminders with a chat-only assistant](docs/configure.md#use-two-assistants-on-one-account) or [turn a maintenance note into fields a script can read](docs/automations.md#extract-a-room-and-task-from-a-note).
+
 <!-- ha-marketplace:exclude-start -->
 
 ![SpaceXSI logo](custom_components/spacexsi/brand/logo.png)
@@ -27,12 +38,9 @@ Follow the [installation guide](docs/install.md) for Marketplace setup, manual i
 
 [See the sign-in and device access screens](docs/configure.md#what-setup-looks-like).
 
-## Try it
+## Try a photo or an image prompt
 
-- **Assist** — Ask “Which lights are on?” with a light exposed to Assist. For a separate writing assistant, add another conversation agent and clear its AI tools.
-- **Automations** — [Turn an appliance status report into a short notification](docs/automations.md#use-generated-text-in-a-script). Use structured output when a script needs named fields.
 - **Camera snapshots** — [Check a doorstep photo for a delivery](docs/automations.md#review-a-camera-snapshot) with an image-capable model.
-- **Energy** — [Compare today’s energy use with yesterday’s](docs/automations.md#summarize-a-daily-energy-report) in a short report.
 - **Images** — [Generate an image or edit a local photo](docs/automations.md#generate-or-edit-an-image) with Grok Imagine. You can choose an image model separately from the conversation model.
 
 ## Access and privacy

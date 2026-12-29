@@ -23,9 +23,46 @@ sequence:
 mode: single
 ```
 
+The first example uses a fixed appliance report. The [energy example](#summarize-a-daily-energy-report) shows how to supply readings at run time. Here are the two notifications in Home Assistant using demo readings and simulated Grok replies.
+
+![Energy and appliance updates in the Notifications panel](images/task-notifications.png)
+
+## Extract a room and task from a note
+
+Suppose someone leaves a note saying “Replace the filter in the kitchen.” A script can use the room and the job separately, for example to group reminders by room.
+
+1. In **Settings → Tools → Actions**, select **AI Task → Generate data**. Choose your SpaceXSI AI Task entity.
+2. Enter **Maintenance note** as the task name. In **Instructions**, enter “Extract the room and task from this note. Replace the filter in the kitchen.”
+3. Enable **Structured output** and define two required text fields, `room` and `task`. Select **Perform action** and look under **Response → data**.
+
+You can also paste this action into **YAML mode**. Replace `ai_task.grok_ai_task` with your entity ID.
+
+```yaml
+action: ai_task.generate_data
+data:
+  entity_id: ai_task.grok_ai_task
+  task_name: Maintenance note
+  instructions: >-
+    Extract the room and task from this note.
+    Replace the filter in the kitchen.
+  structure:
+    room:
+      required: true
+      selector:
+        text: {}
+    task:
+      required: true
+      selector:
+        text: {}
+```
+
+![Home Assistant runs Generate data and returns Kitchen and Replace the filter as separate fields](images/maintenance-note.png)
+
+This example uses a simulated Grok reply. In a script, set **Response variable** to `note` on the Generate data action. Then use `{{ note.data.room }}` and `{{ note.data.task }}` in the next step. The example extracts the fields without creating a to-do item.
+
 ## Review a camera snapshot
 
-Try a sample JPEG of a doorstep with a box. Use a photo you are comfortable sending to Grok. In **Developer tools → Actions**, select **AI Task → Generate data** and choose a SpaceXSI AI Task entity with image support. Under **Attachments**, select the sample from **Local media**. Use these instructions.
+Try a sample JPEG of a doorstep with a box. Use a photo you are comfortable sending to Grok. In **Settings → Tools → Actions**, select **AI Task → Generate data** and choose a SpaceXSI AI Task entity with image support. Under **Attachments**, select the sample from **Local media**. Use these instructions.
 
 > Describe any packages visible near the door in one sentence. Say when the view is unclear. Do not identify people or repeat addresses.
 
