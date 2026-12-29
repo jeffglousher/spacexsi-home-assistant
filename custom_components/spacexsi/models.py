@@ -1,7 +1,7 @@
 """Data models for the SpaceXSI integration."""
 
 from asyncio import CancelledError, Lock
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from time import monotonic
@@ -11,6 +11,20 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.helpers.config_entry_oauth2_flow import OAuth2Session
 
 from ._client import Completion, SpaceXAISubscriptionClient
+
+
+@dataclass(slots=True)
+class LatencyStats:
+    """Time to an observed milestone. Never store text, identifiers or audio."""
+
+    samples: int = 0
+    last_ms: int = 0
+    total_ms: int = 0
+
+    def observe(self, start: float) -> None:
+        self.samples += 1
+        self.last_ms = round((monotonic() - start) * 1000)
+        self.total_ms += self.last_ms
 
 
 @dataclass(slots=True)
@@ -27,13 +41,25 @@ class ResponseStats:
     stream_fallbacks: int = 0
     last_turn_ms: int = 0
     total_turn_ms: int = 0
+    first_text: LatencyStats = field(default_factory=LatencyStats)
+    transcription: LatencyStats = field(default_factory=LatencyStats)
+    first_audio: LatencyStats = field(default_factory=LatencyStats)
+    speech_fallbacks: int = 0
 
     @contextmanager
-    def turn(self) -> Iterator[None]:
+    def turn(self) -> Iterator[Callable[[], None]]:
         """Measure a turn including all tool calls and retries."""
         start = monotonic()
+        seen_text = False
+
+        def mark_text() -> None:
+            nonlocal seen_text
+            if not seen_text:
+                seen_text = True
+                self.first_text.observe(start)
+
         try:
-            yield
+            yield mark_text
         except CancelledError:
             self.cancelled += 1
             raise

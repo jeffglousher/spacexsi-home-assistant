@@ -5,3 +5,8 @@ testpaths = ["tests"]
 
 [tool.ruff]
 target-version = "py314"
+
+# Only the opt-in development voice pipeline needs this native dependency.
+[[tool.mypy.overrides]]
+module = "pymicro_vad"
+ignore_missing_imports = true

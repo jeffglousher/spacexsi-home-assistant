@@ -20,6 +20,7 @@ from custom_components.spacexsi._client import speech_stream
 from custom_components.spacexsi._client.const import TTS_MAX_TEXT_LENGTH
 from custom_components.spacexsi._client.errors import AuthenticationError
 from custom_components.spacexsi.const import CONF_TTS_SPEED
+from custom_components.spacexsi.models import ResponseStats
 from custom_components.spacexsi.tts import SpaceXSITtsEntity
 
 
@@ -30,6 +31,7 @@ async def _text_chunks(*chunks: str) -> AsyncGenerator[str]:
 
 def _tts_entity(session: ClientSession) -> tuple[SpaceXSITtsEntity, AsyncMock]:
     entry = Mock()
+    entry.runtime_data.stats = ResponseStats()
     synthesize = AsyncMock(return_value=b"batch mp3")
     entry.runtime_data.client.async_synthesize_speech = synthesize
     entity = SpaceXSITtsEntity(
@@ -295,7 +297,12 @@ async def test_reauth_after_both_speech_routes_reject_token() -> None:
 
 @pytest.mark.parametrize(
     ("status", "message_key"),
-    [(408, "request_timed_out"), (429, "rate_limited"), (503, "provider_unavailable")],
+    [
+        (426, "upgrade_required"),
+        (408, "request_timed_out"),
+        (429, "rate_limited"),
+        (503, "provider_unavailable"),
+    ],
 )
 async def test_transient_speech_failure_does_not_retry_with_batch(
     status: int, message_key: str
@@ -315,3 +322,10 @@ async def test_transient_speech_failure_does_not_retry_with_batch(
     assert error.value.translation_key == message_key
     synthesize.assert_not_awaited()
     entity.entry.async_start_reauth.assert_not_called()
+
+
+def test_engine_keeps_subentry_name():
+    """Home Assistant needs a named TTS engine even without a device name."""
+    entity, _ = _tts_entity(Mock())
+    assert entity.name == "Speech"
+    assert not entity.has_entity_name

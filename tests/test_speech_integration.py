@@ -15,6 +15,7 @@ from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.spacexsi._client.const import TTS_MAX_TEXT_LENGTH
 from custom_components.spacexsi.const import CONF_TTS_SPEED
+from custom_components.spacexsi.models import ResponseStats
 from custom_components.spacexsi.stt import SpaceXSISttEntity
 from custom_components.spacexsi.tts import SpaceXSITtsEntity
 
@@ -31,6 +32,7 @@ async def test_stt_passes_selected_language_to_grok(
     """Preserve the selected transcription locale and wrap PCM in a WAV file."""
     hass = HomeAssistant(str(tmp_path))
     entry = Mock()
+    entry.runtime_data.stats = ResponseStats()
     transcribe = AsyncMock(return_value="ok")
     entry.runtime_data.client.async_transcribe = transcribe
     entity = SpaceXSISttEntity(
@@ -54,6 +56,7 @@ async def test_stt_passes_selected_language_to_grok(
             result = await entity.async_process_audio_stream(
                 metadata, _audio_chunks(b"\x01", b"\x00\x02\x00")
             )
+        assert entry.runtime_data.stats.transcription.samples == 1
         assert result == stt.SpeechResult("ok", stt.SpeechResultState.SUCCESS)
         transcribe.assert_awaited_once()
         parameters = transcribe.await_args.kwargs
@@ -73,6 +76,7 @@ async def test_tts_regenerates_cached_phrase_after_speed_change(tmp_path: Path) 
     hass = HomeAssistant(str(tmp_path))
     manager = tts.SpeechManager(hass, False, str(tmp_path), 60)
     entry = Mock()
+    entry.runtime_data.stats = ResponseStats()
 
     async def synthesize_speech(*_, speed: float, **__) -> bytes:
         return f"audio at {speed}".encode()
@@ -126,6 +130,7 @@ async def test_tts_regenerates_cached_phrase_after_speed_change(tmp_path: Path) 
 async def test_tts_reports_invalid_text_before_requesting_audio(message: str) -> None:
     """Reject invalid messages with a localized Home Assistant error."""
     entry = Mock()
+    entry.runtime_data.stats = ResponseStats()
     entity = SpaceXSITtsEntity(
         entry,
         ConfigSubentry(data={}, subentry_type="tts", title="Speech", unique_id=None),

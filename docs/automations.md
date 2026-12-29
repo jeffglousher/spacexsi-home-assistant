@@ -1,6 +1,6 @@
 # AI tasks and media in Home Assistant
 
-In **Settings → System → AI**, choose which AI Task entity Home Assistant should use for **Data generation tasks** and **Image generation tasks**. Each setting has its own default. In **Generate data** or **Generate image**, selecting a specific entity overrides the default for that action. Add or reconfigure AI Task entities under **Settings → Devices & services → SpaceXSI** to choose models for different jobs. **Decisions** has [its own opt-in and default](#evaluate-information-for-a-decision).
+In **Settings → System → AI**, choose which AI Task entity Home Assistant should use for **Data generation tasks** and **Image generation tasks**. Each setting has its own default. In **Generate data** or **Generate image**, selecting a specific entity overrides the default for that action. Add or reconfigure AI Task entities under **Settings → Devices & services → SpaceXSI (Grok)** to choose models for different jobs. **Decisions** has [its own opt-in and default](#evaluate-information-for-a-decision).
 
 ## Use generated text in a script
 
@@ -23,13 +23,48 @@ sequence:
 mode: single
 ```
 
+## Review a camera snapshot
+
+Try a sample JPEG of a doorstep with a box. Use a photo you are comfortable sending to Grok. In **Developer tools → Actions**, select **AI Task → Generate data** and choose a SpaceXSI AI Task entity with image support. Under **Attachments**, select the sample from **Local media**. Use these instructions.
+
+> Describe any packages visible near the door in one sentence. Say when the view is unclear. Do not identify people or repeat addresses.
+
+Check the returned `data` against the image. For a camera automation, use **Camera → Take snapshot** to save the image in a configured local media directory before running the task. Keep the original event as the notification trigger so you still get an alert when the image or model is unavailable.
+
+## Summarize a daily energy report
+
+This script sends two sensor readings to Grok. Replace the example IDs with daily energy sensors that report kWh. Choose a SpaceXSI task as the default for data generation, or supply its `entity_id` in the Generate data action. The script skips the request if either sensor has no numeric reading.
+
+```yaml
+alias: Compare daily energy use
+sequence:
+  - condition: template
+    value_template: >-
+      {{ is_number(states('sensor.home_energy_today'))
+         and is_number(states('sensor.home_energy_yesterday')) }}
+  - action: ai_task.generate_data
+    data:
+      task_name: Daily energy report
+      instructions: >-
+        Write one sentence comparing today's use so far with yesterday's
+        full day. Mention both readings. Do not infer a cause.
+        Today so far {{ states('sensor.home_energy_today') }} kWh.
+        Yesterday {{ states('sensor.home_energy_yesterday') }} kWh.
+    response_variable: report
+  - action: persistent_notification.create
+    data:
+      title: Energy update
+      message: "{{ report.data }}"
+mode: single
+```
+
 ## Generate or edit an image
 
 Use **Generate image** (`ai_task.generate_image`) with a prompt. To edit existing images, attach up to five JPEG, PNG, or WebP images, up to 20 MiB combined. On the AI Task entity, choose an **Image model** and optionally an **Image aspect ratio**. Leaving the ratio empty lets the model choose for a new image or follow the first reference when editing. **Image generation resolution** sets 1k or 2k for new images only. Higher resolutions can cost more. [Generate image action reference](https://www.home-assistant.io/actions/ai_task.generate_image/)
 
 ## Evaluate information for a decision
 
-Decisions support is experimental and starts off. Go to **Settings → Devices & services → SpaceXSI**, select **Add AI task** or **Reconfigure AI task**, and turn on **Enable experimental Decisions**. Then select that entity in **Evaluate** (`ai_task.evaluate`) or choose it as the default under **Settings → System → AI → Decisions**. Home Assistant controls permission to use the default automatically as a separate preference.
+Decisions support is experimental and starts off. Go to **Settings → Devices & services → SpaceXSI (Grok)**, select **Add AI task** or **Reconfigure AI task**, and turn on **Enable experimental Decisions**. Then select that entity in **Evaluate** (`ai_task.evaluate`) or choose it as the default under **Settings → System → AI → Decisions**. Home Assistant controls permission to use the default automatically as a separate preference.
 
 Give the action state as text or structured data, attachments, or both. Use a model with structured output support and, for JPEG, PNG, WebP, ICO, or PDF attachments, support for that file type. The combined attachment limit is 20 MiB.
 

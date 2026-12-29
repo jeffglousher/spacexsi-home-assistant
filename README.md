@@ -1,8 +1,8 @@
-# SpaceXSI for Home Assistant
+# SpaceXSI (Grok) for Home Assistant
 
-Use Grok as an Assist conversation agent, give different assistants their own models and tools, and run Home Assistant AI tasks for text and images. SpaceXSI also provides speech recognition, text-to-speech, and video generation.
+Use your Grok account with Assist and AI Tasks. Give each assistant its own model and tools, talk to your home, and generate images. No separate developer API key required.
 
-SpaceXSI is a community integration for Home Assistant 2026.12 or newer. It connects to your Grok subscription through an unofficial API. Available models, tools, and usage depend on your account.
+This community integration requires Home Assistant **2026.12 or later** and an eligible Grok account. It uses the Grok Build sign-in flow. Models, tools, limits and charges depend on your account. [Check account access](docs/configure.md#account-access).
 
 <!-- ha-marketplace:exclude-start -->
 
@@ -16,20 +16,34 @@ Follow the [installation guide](docs/install.md) for Marketplace setup, manual i
 
 <!-- ha-marketplace:exclude-end -->
 
-## Quick start
+## Set up your first assistant
 
 [![Set up SpaceXSI in Home Assistant](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=spacexsi)
 
-1. After installation, open **Settings → Devices & services → Add integration** and select **SpaceXSI**.
+1. After installation, open **Settings → Devices & services → Add integration** and search for **SpaceXSI (Grok)**.
 2. Open the **Grok sign-in page** shown in Home Assistant. Enter the one-time code if needed, approve access, and return to Home Assistant.
-3. Choose a model and review **AI tools**. Setup suggests **Device control** for devices you expose to Assist. Clear the selection for a general-purpose assistant without device access.
+3. Choose a model and review **AI tools**. **Device control** is suggested. It lets Grok control devices you expose to Assist. Clear the selection for chat without device access.
 4. In **Settings → Voice assistants**, choose your new Grok conversation agent. Open Assist, select the assistant, and try a text question before setting up speech.
+
+[See the sign-in and device access screens](docs/configure.md#what-setup-looks-like).
+
+## Try it
+
+- **Assist** — Ask “Which lights are on?” with a light exposed to Assist. For a separate writing assistant, add another conversation agent and clear its AI tools.
+- **Automations** — [Turn an appliance status report into a short notification](docs/automations.md#use-generated-text-in-a-script). Use structured output when a script needs named fields.
+- **Camera snapshots** — [Check a doorstep photo for a delivery](docs/automations.md#review-a-camera-snapshot) with an image-capable model.
+- **Energy** — [Compare today’s energy use with yesterday’s](docs/automations.md#summarize-a-daily-energy-report) in a short report.
+- **Images** — [Generate an image or edit a local photo](docs/automations.md#generate-or-edit-an-image) with Grok Imagine. You can choose an image model separately from the conversation model.
 
 ## Access and privacy
 
 - Device-code sign-in grants profile and email access, token refresh, Grok CLI and API access, and read and write access to Grok conversations and workspaces. Home Assistant stores the tokens for your account.
 - Requests can send chat history, instructions, attachments, tool results, audio, or media prompts to Grok. The administrator-only **Home Assistant** tool set can access unexposed entities and call actions. [Privacy and account access](docs/configure.md#privacy-and-account-access)
 - Anyone who has a signed media link and can reach your Home Assistant instance can open the file for one hour.
+
+## Get help
+
+[Report a problem](https://github.com/jeffglousher/spacexsi-home-assistant/issues/new/choose) or suggest a feature. Include versions and steps to reproduce. Keep conversations, account details, media and sign-in codes private.
 
 ## Guides
 

@@ -34,6 +34,7 @@ from _client import (
     Tool,
     ToolCall,
     ToolResult,
+    UpgradeRequiredError,
 )
 from _client.const import (
     GROK_CLI_OAUTH_CLIENT_ID,
@@ -107,6 +108,13 @@ _REQUEST = Request("POST", "https://api.example.test")
 _RESPONSE = Response(401, request=_REQUEST)
 _FORBIDDEN_RESPONSE = Response(403, request=_REQUEST)
 SDK_ERRORS = (
+    pytest.param(
+        openai.APIStatusError(
+            "upgrade", response=Response(426, request=_REQUEST), body=None
+        ),
+        UpgradeRequiredError,
+        id="upgrade_required",
+    ),
     pytest.param(
         openai.PermissionDeniedError(
             "forbidden", response=_FORBIDDEN_RESPONSE, body=None
@@ -651,6 +659,7 @@ async def test_account_authentication_error(
         pytest.param(401, AuthenticationError, id="authentication"),
         pytest.param(403, PermissionDeniedError, id="permission_denied"),
         pytest.param(408, RequestTimeoutError, id="request_timeout"),
+        pytest.param(426, UpgradeRequiredError, id="upgrade"),
         pytest.param(429, RateLimitError, id="rate_limit"),
         pytest.param(500, ConnectionFailureError, id="server"),
     ],
@@ -1197,6 +1206,7 @@ async def test_generate_image_transport_error(
     [
         pytest.param(401, AuthenticationError, id="authentication"),
         pytest.param(403, PermissionDeniedError, id="permission_denied"),
+        pytest.param(426, UpgradeRequiredError, id="upgrade"),
         pytest.param(429, RateLimitError, id="rate_limit"),
         pytest.param(500, ConnectionFailureError, id="server"),
     ],
@@ -2024,6 +2034,7 @@ async def test_generate_video_transport_error(
     [
         pytest.param(401, AuthenticationError, id="authentication"),
         pytest.param(403, PermissionDeniedError, id="permission_denied"),
+        pytest.param(426, UpgradeRequiredError, id="upgrade"),
         pytest.param(429, RateLimitError, id="rate_limit"),
         pytest.param(500, ConnectionFailureError, id="server"),
     ],
@@ -2048,6 +2059,7 @@ async def test_generate_video_start_http_error(
     [
         pytest.param(401, AuthenticationError, id="authentication"),
         pytest.param(403, PermissionDeniedError, id="permission_denied"),
+        pytest.param(426, UpgradeRequiredError, id="upgrade"),
         pytest.param(429, RateLimitError, id="rate_limit"),
         pytest.param(500, ConnectionFailureError, id="server"),
     ],

@@ -1,11 +1,29 @@
-# Configure SpaceXSI
+# Configure SpaceXSI (Grok)
+
+## Account access
+
+SpaceX Super Intelligence (SpaceXSI) provides Grok. This community project connects using device-code sign-in from Grok Build. There is no separate developer API key to enter. Check the permissions on the approval screen before continuing.
+
+[The X Subscription](https://docs.grok.com/x-subscription/pricing) is the current plan family. Existing SuperGrok and other legacy plans can continue. A plan name alone does not guarantee access through this integration. Check your account before buying or changing a plan. This integration does not connect to Grok Bot.
+
+Home Assistant loads your account's model list during setup and whenever the entry loads. Choose a conversation model for each agent, and a separate model for AI Tasks if you like. The [provider model catalog](https://docs.grok.com/developers/models) describes models such as Grok 4.7 and dedicated speech and media services. It does not determine which of them your account can use here. A model listed by Grok Build may not support Assist tools, attachments or structured data. Use a short text request first. The image picker includes the suggested model even if the catalog omits it. If your account cannot use that model, choose an available image model in the AI Task settings.
 
 ## Sign in
 
-1. Open **Settings → Devices & services → Add integration** and select **SpaceXSI**.
+1. Open **Settings → Devices & services → Add integration** and search for **SpaceXSI (Grok)**.
 2. Open **Grok sign-in page** in a browser. You can open it on a different device. Enter the code displayed in Home Assistant if the page has not filled it in.
-3. Approve the request with your Grok subscription account and return to Home Assistant. It continues once Grok confirms access. Device-code setup needs only your Grok sign-in.
+3. Review the requested access, approve it with your Grok account and return to Home Assistant. It continues once Grok confirms access. Device-code setup needs only your Grok sign-in.
 4. Pick a model, review **Instructions** and **AI tools**, and submit. Home Assistant adds a conversation agent, an AI Task entity, and speech-to-text and text-to-speech entities under your SpaceXSI account.
+
+**Device control is suggested during setup.** Leave it selected to let Grok control the entities you [expose to Assist](https://www.home-assistant.io/voice_control/voice_remote_expose_devices/). To start with chat only, clear **AI tools**. Reserve the administrator-only **Home Assistant** tool set for a separate agent.
+
+### What setup looks like
+
+These Home Assistant screens use a demo account. Your code and model list will differ.
+
+| Approve your Grok account | Choose a model and tools |
+| --- | --- |
+| ![SpaceXSI account permissions and example device code](images/sign-in.png) | ![Assist setup with Device control selected and administrator access unchecked](images/assist.png) |
 
 ## Choose an assistant and speech providers
 

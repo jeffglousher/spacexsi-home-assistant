@@ -3,6 +3,7 @@
 import io
 import wave
 from collections.abc import AsyncIterable
+from time import monotonic
 from typing import override
 
 from homeassistant.components import stt
@@ -179,6 +180,7 @@ class SpaceXSISttEntity(stt.SpeechToTextEntity, SpaceXSISpeechEntity):
             )
 
         try:
+            start = monotonic()
             text = await self.entry.runtime_data.client.async_transcribe(
                 await self._async_access_token(),
                 audio=audio_data,
@@ -197,4 +199,5 @@ class SpaceXSISttEntity(stt.SpeechToTextEntity, SpaceXSISpeechEntity):
             )
             return stt.SpeechResult(None, stt.SpeechResultState.ERROR)
 
+        self.entry.runtime_data.stats.transcription.observe(start)
         return stt.SpeechResult(text, stt.SpeechResultState.SUCCESS)

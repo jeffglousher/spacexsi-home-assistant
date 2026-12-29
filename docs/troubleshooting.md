@@ -2,11 +2,22 @@
 
 ## Check response performance
 
-Download diagnostics from the SpaceXSI integration entry. Under `responses`, compare completed, failed and cancelled turns, the last and total elapsed milliseconds, tool calls and streaming fallbacks. Timing includes tool calls. One turn can contain multiple provider responses. Token totals cover only responses with usage data, so check `responses_with_usage` against `responses` before estimating usage. These counters reset on entry reload or restart. They exclude speech, video and image generation and contain no prompts or replies.
+The following measurements are available in 1.1.0. Under **responses**, compare these milestones. Each records a sample count, total time and most recent time in milliseconds.
+
+- **first_text** measures time from turn start to the first text received, including any earlier tool-only responses. Buffered requests measure time until the complete response arrives.
+- **transcription** starts after the speech-to-text provider has received and prepared the recording. It includes getting a valid token and waiting for a successful transcript.
+- **first_audio** measures time from the first usable input text to the first audio bytes from the text-to-speech provider. It excludes speaker buffering. **speech_fallbacks** counts switches from streaming to buffered speech.
+
+These are separate samples. A cached speech response, a cancelled turn or a turn with no text can leave a milestone unchanged. The speech measurements cover the separate speech providers. Averages across a mixed workload cannot predict how fast one particular assistant will feel.
+
+Download diagnostics from the SpaceXSI integration entry. Under `responses`, compare completed, failed and cancelled turns, the last and total elapsed milliseconds, tool calls and streaming fallbacks. Timing includes tool calls. One turn can contain multiple provider responses. Token totals cover only responses with usage data, so check `responses_with_usage` against `responses` before estimating usage. These counters reset on entry reload or restart. Turn and token counts exclude speech, video and image generation and contain no prompts or replies.
 
 The `image_models` list comes from the account catalog at setup. If your model is missing, reload the entry to refresh it or enter a custom image model in the task settings.
 
 ## Installation or sign-in
+
+- **Grok requires a newer client (HTTP 426).** Check the Marketplace for an update. Repeating sign-in will not update the client. If the latest version still fails, include the versions and HTTP status in a bug report.
+- **An account works on the Grok website but setup fails.** Verify which account signed in and whether it can use the requested service. Website access alone does not establish access to the models or media endpoints.
 
 - **SpaceXSI is missing from Add integration.** Check that Home Assistant is at least 2026.12. If the Marketplace requests a restart, open **Settings → System → Repairs**. For a manual install, check the `custom_components/spacexsi/manifest.json` path in your configuration directory and restart.
 - **Marketplace cannot add the repository.** Check that your Home Assistant Marketplace is connected to GitHub and that the release is visible on GitHub. See [Marketplace troubleshooting](https://www.home-assistant.io/integrations/marketplace/#troubleshooting).

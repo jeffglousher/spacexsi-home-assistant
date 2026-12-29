@@ -16,7 +16,7 @@ from homeassistant.helpers import llm
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.json import json_dumps
 from homeassistant.util import slugify
-from probatio import Invalid, Optional, Schema, to_openapi
+from probatio import Invalid, Optional, Required, Schema, to_openapi
 
 from ._client import Attachment, Message, ResponseFormat, SpaceXAISubscriptionError
 from .const import (
@@ -134,6 +134,26 @@ def _finite_float(value: str) -> float:
     return number
 
 
+def _validation_input(value: Any, schema: Any) -> Any:
+    """Omit only optional nulls for validation, preserving the returned JSON."""
+    if isinstance(schema, Schema):
+        schema = schema.schema
+    if isinstance(value, list) and isinstance(schema, list) and len(schema) == 1:
+        return [_validation_input(item, schema[0]) for item in value]
+    if not isinstance(value, dict) or not isinstance(schema, dict):
+        return value
+    result = value.copy()
+    for field, subschema in schema.items():
+        key = field.schema if isinstance(field, (Required, Optional)) else field
+        if not isinstance(key, str) or key not in value:
+            continue
+        if value[key] is None and isinstance(field, Optional):
+            result.pop(key)
+        else:
+            result[key] = _validation_input(value[key], subschema)
+    return result
+
+
 def _parse_structured_data(structure: Schema, text: str) -> Any:
     """Check the provider response against the task's Home Assistant selectors."""
     try:
@@ -143,21 +163,7 @@ def _parse_structured_data(structure: Schema, text: str) -> Any:
             parse_constant=_finite_float,
             parse_float=_finite_float,
         )
-        # Strict output represents an omitted optional selector with JSON null.
-        # Keep the explicit null in the public result for existing automations.
-        if isinstance(data, dict) and isinstance(structure.schema, dict):
-            optional = {
-                key.schema for key in structure.schema if isinstance(key, Optional)
-            }
-            structure(
-                {
-                    key: value
-                    for key, value in data.items()
-                    if value is not None or key not in optional
-                }
-            )
-        else:
-            structure(data)
+        structure(_validation_input(data, structure))
     except (Invalid, RecursionError, ValueError) as err:
         raise HomeAssistantError(
             translation_domain=DOMAIN,
@@ -292,18 +298,20 @@ class SpaceXSIAITaskEntity(ai_task.AITaskEntity):
         chat_log: conversation.ChatLog,
     ) -> ai_task.GenDataTaskResult:
         """Generate unstructured or structured data."""
-        response = await _async_handle_chat_log(
-            self.entry,
-            self.subentry,
-            chat_log,
-            self.entity_id,
-            response_format=_format_response_format(task, chat_log),
-        )
+        with self.entry.runtime_data.stats.turn() as mark_text:
+            response = await _async_handle_chat_log(
+                self.entry,
+                self.subentry,
+                chat_log,
+                self.entity_id,
+                mark_text=mark_text,
+                response_format=_format_response_format(task, chat_log),
+            )
 
-        data: Any = response.text
-        if task.structure is not None:
-            data = _parse_structured_data(task.structure, response.text)
-        return ai_task.GenDataTaskResult(chat_log.conversation_id, data)
+            data: Any = response.text
+            if task.structure is not None:
+                data = _parse_structured_data(task.structure, response.text)
+            return ai_task.GenDataTaskResult(chat_log.conversation_id, data)
 
     @override
     async def _async_evaluate(
@@ -311,14 +319,14 @@ class SpaceXSIAITaskEntity(ai_task.AITaskEntity):
     ) -> ai_task.EvaluationTaskResult:
         """Evaluate typed questions with a structured Grok response."""
         model = configured_model(self.entry, self.subentry)
-        attachments = ()
+        attachments: tuple[Attachment, ...] = ()
         if task.attachments:
             attachments = await self.hass.async_add_executor_job(
                 _prepare_attachments,
                 [(item.path, item.mime_type) for item in task.attachments],
             )
         stats = self.entry.runtime_data.stats
-        with stats.turn(), self._handle_task_failure():
+        with stats.turn() as mark_text, self._handle_task_failure():
             access_token = await async_access_token(self.hass, self.entry)
             response = await self.entry.runtime_data.client.async_create_response(
                 access_token,
@@ -338,6 +346,8 @@ class SpaceXSIAITaskEntity(ai_task.AITaskEntity):
                 response_format=_evaluation_format(task.questions),
             )
             stats.record(response)
+            if response.text:
+                mark_text()
             return _parse_evaluation(task.questions, response.text)
 
     @override

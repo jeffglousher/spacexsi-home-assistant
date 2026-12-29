@@ -86,6 +86,7 @@ from .errors import (
     RequestTimeoutError,
     SpaceXAISubscriptionError,
     StreamingUnavailableError,
+    UpgradeRequiredError,
 )
 from .models import (
     Account,
@@ -267,22 +268,10 @@ class SpaceXAISubscriptionClient:
 
     async def async_list_models(self, access_token: str) -> tuple[str, ...]:
         """Return model identifiers available to the OAuth account."""
-        try:
+        with _response_errors(streaming_request=False):
             models = await self._sdk(access_token).models.list(
                 timeout=MODEL_CATALOG_TIMEOUT
             )
-        except openai.AuthenticationError as err:
-            raise AuthenticationError from err
-        except openai.PermissionDeniedError as err:
-            raise PermissionDeniedError from err
-        except openai.APITimeoutError as err:
-            raise RequestTimeoutError from err
-        except openai.APIConnectionError as err:
-            raise ConnectionFailureError from err
-        except openai.RateLimitError as err:
-            raise RateLimitError from err
-        except openai.OpenAIError as err:
-            raise SpaceXAISubscriptionError from err
         try:
             model_ids = tuple(model.id for model in models.data)
         except (AttributeError, TypeError) as err:
@@ -435,7 +424,7 @@ class SpaceXAISubscriptionClient:
             raise ConnectionFailureError from err
         return payload
 
-    async def async_generate_video(  # noqa: PLR0913
+    async def async_generate_video(
         self,
         access_token: str,
         *,
@@ -554,7 +543,7 @@ class SpaceXAISubscriptionClient:
             raise InvalidResponseError
         return text
 
-    async def async_synthesize_speech(  # noqa: PLR0913
+    async def async_synthesize_speech(
         self,
         access_token: str,
         *,
@@ -610,8 +599,7 @@ class SpaceXAISubscriptionClient:
             api_key=access_token,
             base_url=API_BASE_URL,
             default_headers=GROK_CLI_REQUEST_HEADERS,
-            # OpenAI 3.10 explicitly accepts legacy httpx despite its annotation.
-            http_client=self._http_client,  # type: ignore[arg-type]
+            http_client=self._http_client,
             max_retries=SDK_MAX_RETRIES,
         )
 
@@ -657,6 +645,8 @@ def _response_errors(*, streaming_request: bool = False) -> Iterator[None]:
     except openai.RateLimitError as err:
         raise RateLimitError from err
     except openai.APIStatusError as err:
+        if err.status_code == HTTPStatus.UPGRADE_REQUIRED:
+            raise UpgradeRequiredError from err
         if streaming_request and (
             err.status_code == HTTPStatus.NOT_IMPLEMENTED
             or (
@@ -777,7 +767,7 @@ def _format_input(items: Sequence[InputItem]) -> ResponseInputParam:
     return result
 
 
-def _format_video_request(  # noqa: PLR0913, PLR0917
+def _format_video_request(
     model: str,
     prompt: str,
     image_url: str | None,
@@ -1053,6 +1043,8 @@ def _next_poll_interval(status: int, payload: dict[str, Any], interval: int) -> 
 
 def _raise_for_status(status: int, payload: dict[str, Any]) -> None:
     """Translate an HTTP status into a stable client exception."""
+    if status == HTTPStatus.UPGRADE_REQUIRED:
+        raise UpgradeRequiredError
     if HTTPStatus.MULTIPLE_CHOICES <= status < HTTPStatus.BAD_REQUEST:
         raise InvalidResponseError
     if status < HTTPStatus.BAD_REQUEST:

@@ -31,6 +31,7 @@ from custom_components.spacexsi.conversation import (
     _async_handle_chat_log,
     _ReplayHistory,
 )
+from custom_components.spacexsi.models import ResponseStats
 
 
 def _event(kind: str, **data: object) -> str:
@@ -174,7 +175,9 @@ async def test_streamed_assist_dispatches_only_completed_tools(tmp_path: Path) -
 
     history = _ReplayHistory(("entry", "conversation.fixture", "fixture-model"))
     task = asyncio.create_task(
-        _add_streamed_response(chat_log, "conversation.fixture", history, stream())
+        _add_streamed_response(
+            chat_log, "conversation.fixture", history, stream(), ResponseStats()
+        )
     )
     try:
         await asyncio.wait_for(text_delivered.wait(), timeout=3)
@@ -214,7 +217,9 @@ async def test_assist_cancellation_closes_stream(tmp_path: Path) -> None:
 
     history = _ReplayHistory(("entry", "conversation.fixture", "fixture-model"))
     task = asyncio.create_task(
-        _add_streamed_response(chat_log, "conversation.fixture", history, stream())
+        _add_streamed_response(
+            chat_log, "conversation.fixture", history, stream(), ResponseStats()
+        )
     )
     try:
         await asyncio.wait_for(waiting.wait(), timeout=3)
@@ -235,7 +240,6 @@ async def test_assist_fallback_only_on_explicit_stream_rejection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, explicit_unavailable: bool
 ) -> None:
     """Keep buffered compatibility without replaying a failed partial response."""
-    from custom_components.spacexsi.models import ResponseStats
 
     hass = HomeAssistant(str(tmp_path))
     chat_log = conversation.ChatLog(hass, "fixture-chat")
@@ -263,21 +267,120 @@ async def test_assist_fallback_only_on_explicit_stream_rejection(
     )
     try:
         if explicit_unavailable:
-            result = await _async_handle_chat_log(
-                entry, subentry, chat_log, "conversation.fixture", stream_reply=True
-            )
+            with entry.runtime_data.stats.turn() as mark_text:
+                result = await _async_handle_chat_log(
+                    entry,
+                    subentry,
+                    chat_log,
+                    "conversation.fixture",
+                    stream_reply=True,
+                    mark_text=mark_text,
+                )
+            assert entry.runtime_data.stats.first_text.samples == 1
             assert result.text == "Buffered reply"
             buffered.assert_awaited_once()
             assert entry.runtime_data.stats.stream_fallbacks == 1
             assert entry.runtime_data.stats.completed == 1
+            assert entry.runtime_data.stats.responses == 1
         else:
-            with pytest.raises(HomeAssistantError) as error:
+            with (
+                pytest.raises(HomeAssistantError) as error,
+                entry.runtime_data.stats.turn() as mark_text,
+            ):
                 await _async_handle_chat_log(
-                    entry, subentry, chat_log, "conversation.fixture", stream_reply=True
+                    entry,
+                    subentry,
+                    chat_log,
+                    "conversation.fixture",
+                    stream_reply=True,
+                    mark_text=mark_text,
                 )
             assert error.value.translation_key == "invalid_response"
             assert len(chat_log.content) == 1
             buffered.assert_not_awaited()
             assert entry.runtime_data.stats.failed == 1
+    finally:
+        await hass.async_stop(force=True)
+
+
+@pytest.mark.parametrize("ending", ["complete", "inconsistent", "truncated"])
+async def test_stream_completion_integrity(tmp_path: Path, ending: str) -> None:
+    """Handle a single final response and never execute tools on a broken stream."""
+    hass = HomeAssistant(str(tmp_path))
+    log = conversation.ChatLog(hass, "fixture-chat")
+    api = AsyncMock()
+    log.llm_api = api
+    history = _ReplayHistory(("entry", "conversation.fixture", "fixture-model"))
+
+    async def stream() -> AsyncGenerator[str | Completion]:
+        if ending == "complete":
+            yield Completion("Complete reply", (), ())
+            return
+        yield "Partial"
+        if ending == "inconsistent":
+            yield Completion("Other", (ToolCall("id", "fixture", {}),), ())
+
+    try:
+        pending = _add_streamed_response(
+            log, "conversation.fixture", history, stream(), ResponseStats()
+        )
+        if ending == "complete":
+            assert (await pending).text == "Complete reply"
+            assert log.content[-1].content == "Complete reply"
+        else:
+            with pytest.raises(InvalidResponseError):
+                await pending
+            assert not history.responses
+        api.async_call_tool.assert_not_awaited()
+    finally:
+        await hass.async_stop(force=True)
+
+
+@pytest.mark.parametrize("streaming", [True, False])
+async def test_usage_survives_rejected_tool_dispatch(tmp_path, monkeypatch, streaming):
+    """Provider usage is separate from the outcome of a Home Assistant turn."""
+    hass = HomeAssistant(str(tmp_path))
+    chat = conversation.ChatLog(hass, "fixture-chat")
+    result = Completion("", (ToolCall("fixture", "fixture", {}),), total_tokens=31)
+
+    async def stream(*args, **kwargs):
+        yield result
+
+    async def reject(self, agent, deltas):
+        async for delta in deltas:
+            if delta.get("tool_calls"):
+                raise HomeAssistantError("Fixture tool rejected")
+            yield delta
+
+    client = SimpleNamespace(
+        async_stream_response=stream,
+        async_create_response=AsyncMock(return_value=result),
+    )
+    stats = ResponseStats()
+    entry = SimpleNamespace(
+        entry_id="entry",
+        runtime_data=SimpleNamespace(client=client, models=("model",), stats=stats),
+    )
+    monkeypatch.setattr(conversation.ChatLog, "async_add_delta_content_stream", reject)
+    monkeypatch.setattr(
+        "custom_components.spacexsi.conversation.async_access_token",
+        AsyncMock(return_value="fixture"),
+    )
+    try:
+        with (
+            pytest.raises(HomeAssistantError, match="Fixture tool rejected"),
+            stats.turn() as mark_text,
+        ):
+            await _async_handle_chat_log(
+                entry,
+                SimpleNamespace(data={"model": "model"}),
+                chat,
+                "conversation.fixture",
+                stream_reply=streaming,
+                mark_text=mark_text,
+            )
+        assert (stats.completed, stats.failed) == (0, 1)
+        assert (stats.responses, stats.tool_calls, stats.reported_tokens) == (1, 1, 31)
+        assert stats.first_text.samples == 0
     finally:
         await hass.async_stop(force=True)

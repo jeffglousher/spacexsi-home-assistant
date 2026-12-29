@@ -5,3 +5,4 @@ __pycache__/
 .env
 .storage/
 .coverage
+/coverage.json

@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncGenerator, Iterator, Mapping
 from contextlib import aclosing, contextmanager
+from time import monotonic
 from typing import Any, override
 
 from aiohttp import ClientSession, ClientTimeout
@@ -120,6 +121,7 @@ class SpaceXSITtsEntity(TextToSpeechEntity, SpaceXSISpeechEntity):
     """SpaceXSI text-to-speech entity."""
 
     _attr_default_language = "en"
+    # Core rejects nameless TTS engines. Keep the configured subentry title.
     _attr_has_entity_name = False
     _attr_supported_languages = SUPPORTED_LANGUAGES
 
@@ -161,6 +163,7 @@ class SpaceXSITtsEntity(TextToSpeechEntity, SpaceXSISpeechEntity):
         if not message.strip() or len(message) > TTS_MAX_TEXT_LENGTH:
             raise _invalid_speech_text()
         with self._translate_speech_errors():
+            start = monotonic()
             audio = await self.entry.runtime_data.client.async_synthesize_speech(
                 await self._async_access_token(),
                 text=message,
@@ -168,6 +171,7 @@ class SpaceXSITtsEntity(TextToSpeechEntity, SpaceXSISpeechEntity):
                 language=language,
                 speed=options.get(CONF_TTS_SPEED, self.default_options[CONF_TTS_SPEED]),
             )
+        self.entry.runtime_data.stats.first_audio.observe(start)
         return "mp3", audio
 
     @override
@@ -197,6 +201,8 @@ class SpaceXSITtsEntity(TextToSpeechEntity, SpaceXSISpeechEntity):
                 CONF_TTS_SPEED, self.default_options[CONF_TTS_SPEED]
             )
             with self._translate_speech_errors():
+                start = monotonic()
+                stats = self.entry.runtime_data.stats
                 token = await self._async_access_token()
                 async with aclosing(message()) as full_text:
                     try:
@@ -213,9 +219,14 @@ class SpaceXSITtsEntity(TextToSpeechEntity, SpaceXSISpeechEntity):
                                 },
                             )
                         ) as audio:
+                            first = True
                             async for chunk in audio:
+                                if first:
+                                    stats.first_audio.observe(start)
+                                    first = False
                                 yield chunk
                     except StreamingUnavailableError:
+                        stats.speech_fallbacks += 1
                         utterance = "".join([chunk async for chunk in full_text])
                         audio_data = await self.entry.runtime_data.client.async_synthesize_speech(
                             token,
@@ -224,6 +235,7 @@ class SpaceXSITtsEntity(TextToSpeechEntity, SpaceXSISpeechEntity):
                             language=request.language,
                             speed=speed,
                         )
+                        stats.first_audio.observe(start)
                         yield audio_data
 
     @contextmanager
